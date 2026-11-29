@@ -4,6 +4,7 @@ node_modules/
 !.env.example
 data/
 exports/
+release/
 outputs/
 public/uploads/
 *.log

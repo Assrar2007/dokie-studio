@@ -6,7 +6,6 @@ import JSZip from 'jszip';
 import PptxGenJS from './server-deps.cjs';
 import { fs, DATA_ROOT, PUBLIC_ROOT, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT, IS_VERCEL } from './storage.mjs';
 import { authConfigured, clearSessionCookie, hasSession, passwordMatches, sameOrigin, sessionCookie } from './auth.mjs';
-import { callDokie, dokieConfigured, probeDokie } from './dokie.mjs';
 import { normalizeDeck, scene, fitText, outlineToDeck, LAYOUTS } from './public/lib/model.mjs';
 import { exampleDeck } from './public/lib/seed.mjs';
 import {
@@ -24,18 +23,16 @@ import {
 const ROOT=path.dirname(fileURLToPath(import.meta.url)),PUBLIC=PUBLIC_ROOT,DATA=DATA_ROOT,UPLOADS=UPLOADS_ROOT,PORT=Number(process.env.PORT||4321);
 const TOKEN=randomBytes(24).toString('hex');
 let provider={baseUrl:'http://127.0.0.1:11434/v1',model:'',apiKey:''};
-async function localModel(){try{const r=await fetch('http://127.0.0.1:11434/api/tags',{signal:AbortSignal.timeout(2500)});if(!r.ok)return '';const models=(await r.json()).models||[];return models.sort((a,b)=>(a.size||0)-(b.size||0))[0]?.name||'';}catch{return '';}}
+async function localModels(){try{const r=await fetch('http://127.0.0.1:11434/api/tags',{signal:AbortSignal.timeout(2500)});if(!r.ok)return [];return (await r.json()).models||[];}catch{return [];}}
+async function localModel(){const models=await localModels();return models.find(x=>x.name==='qwen2.5-coder:7b')?.name||models.find(x=>x.name==='phi4-mini:latest')?.name||models[0]?.name||'';}
+const PROJECTS=path.join(DATA,'studio-tasks.json');
+async function readProjects(){try{return JSON.parse(await fs.readFile(PROJECTS,'utf8'));}catch(e){if(e.code==='ENOENT')return [];throw e;}}
+async function writeProjects(projects){const tmp=PROJECTS+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(projects,null,2));await fs.rename(tmp,PROJECTS);}
 await fs.mkdir(DATA,{recursive:true});await fs.mkdir(UPLOADS,{recursive:true});
 await initLibraryStore(DATA, UPLOAD_PUBLIC_ROOT);
 const catalog=JSON.parse(await fs.readFile(path.join(PUBLIC,'assets/catalog.json'),'utf8'));
 try{await fs.access(path.join(DATA,'sustainability-example.json'));}catch{await fs.writeFile(path.join(DATA,'sustainability-example.json'),JSON.stringify(exampleDeck(catalog),null,2));}
 const safeId=id=>{if(!/^[\w-]{1,80}$/.test(id))throw new Error('Invalid deck ID');return id;};
-const PROJECTS=path.join(DATA,'dokie-projects.json');
-async function readProjects(){try{return JSON.parse(await fs.readFile(PROJECTS,'utf8'));}catch(e){if(e.code==='ENOENT')return [];throw e;}}
-async function writeProjects(projects){const tmp=PROJECTS+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(projects,null,2));await fs.rename(tmp,PROJECTS);}
-function dokieData(result){return result.structured ?? result.messages.find(x=>x&&typeof x==='object') ?? result.messages.join('\n');}
-function findProjectId(value){if(!value||typeof value!=='object')return null;for(const k of ['projectId','project_id','id'])if(typeof value[k]==='string'||typeof value[k]==='number')return String(value[k]);for(const v of Object.values(value)){const found=findProjectId(v);if(found)return found;}return null;}
-function findProjectUrl(value){if(!value||typeof value!=='object')return null;for(const k of ['projectUrl','project_url','url'])if(typeof value[k]==='string'&&/^https:\/\/([\w-]+\.)?dokie\.ai\//i.test(value[k]))return value[k];for(const v of Object.values(value)){const found=findProjectUrl(v);if(found)return found;}return null;}
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function body(req){let length=0,chunks=[];for await(const c of req){length+=c.length;if(length>28*1024*1024)throw new Error('File too large. Use a file smaller than 18 MB.');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
@@ -121,37 +118,16 @@ const server=http.createServer(async(req,res)=>{
   }
   if(!IS_VERCEL&&!['GET','HEAD'].includes(req.method)){if(req.headers['x-frame-token']!==TOKEN||req.headers.origin&&!['http://127.0.0.1:'+PORT,'http://localhost:'+PORT].includes(req.headers.origin)){json(res,403,{error:'Reload the app to renew your local session.'});return;}}
   if(IS_VERCEL&&!['GET','HEAD'].includes(req.method)&&!sameOrigin(req))return json(res,403,{error:'This request must come from this site.'});
-  if(p==='/api/bootstrap'){if(!provider.model){const model=await localModel();if(model)provider.model=model;}const decks=[];for(const n of await fs.readdir(DATA)){if(n.endsWith('.json')&&n!=='dokie-projects.json')try{const d=JSON.parse(await fs.readFile(path.join(DATA,n),'utf8'));if(!Array.isArray(d.slides))continue;decks.push({id:d.id,title:d.title,count:d.slides.length,updatedAt:d.updatedAt});}catch{}}return json(res,200,{app:'dokie-deck-studio',version:'0.1.0',hosted:IS_VERCEL,token:TOKEN,assets:await assets(),decks:decks.sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt))),provider:{baseUrl:provider.baseUrl,model:provider.model,connected:!!provider.model},dokieConfigured:dokieConfigured()});}
-  if(p==='/api/dokie/projects'&&req.method==='GET')return json(res,200,{projects:await readProjects(),configured:dokieConfigured()});
-  if(p==='/api/dokie/health'&&req.method==='GET')return json(res,200,await probeDokie());
+  if(p==='/api/bootstrap'){if(!provider.model)provider.model=await localModel();const discovered=await localModels();const decks=[];for(const n of await fs.readdir(DATA)){if(n.endsWith('.json'))try{const d=JSON.parse(await fs.readFile(path.join(DATA,n),'utf8'));if(!Array.isArray(d.slides))continue;decks.push({id:d.id,title:d.title,count:d.slides.length,updatedAt:d.updatedAt});}catch{}}return json(res,200,{app:'deck-studio-desktop',version:'0.2.0',hosted:IS_VERCEL,token:TOKEN,assets:await assets(),decks:decks.sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt))),provider:{baseUrl:provider.baseUrl,model:provider.model,connected:!!provider.model},models:discovered.map(x=>({name:x.name,size:x.size||0,modified_at:x.modified_at||''}))});}
   if(p==='/api/sources/search'&&req.method==='POST'){const v=await body(req),query=String(v.query||'').trim(),types=[...new Set((Array.isArray(v.types)?v.types:[]).filter(x=>['wikipedia','openalex','crossref','arxiv','europepmc'].includes(x)))];if(!query||query.length>500)throw new Error('Enter a topic of 1–500 characters to search the selected open sources.');const settled=await Promise.allSettled(types.map(type=>searchOpenSource(type,query)));const results=[],unavailable=[];settled.forEach((r,i)=>{if(r.status==='fulfilled')results.push(...r.value);else unavailable.push({source:types[i],message:r.reason?.message||'Unavailable'});});return json(res,200,{results,unavailable});}
-  if(p==='/api/dokie/create'&&req.method==='POST'){
-   const v=await body(req),topic=String(v.topic||'').trim(),context=String(v.context||'').trim();
-   if(!topic||topic.length>1000||context.length>30000)throw new Error('Enter a topic below 1,000 characters and context below 30,000 characters.');
-   const kind=v.kind==='image'?'image':'presentation',result=await callDokie(kind==='image'?'create_image':'create_ppt',{topic,...(context?{context}:{})}),data=dokieData(result),projectId=findProjectId(data),projectUrl=findProjectUrl(data);
-   const projects=await readProjects();projects.unshift({localId:randomUUID(),kind,topic,context,projectId,projectUrl,status:data,createdAt:new Date().toISOString()});await writeProjects(projects.slice(0,100));
-   return json(res,200,{project:projects[0],result});
-  }
-  if(p==='/api/dokie/status'&&req.method==='POST'){
-   const v=await body(req),projectId=String(v.projectId||'').trim();if(!projectId||projectId.length>160)throw new Error('A Dokie project ID is required.');
-   const result=await callDokie('get_project_status',{projectId,...(v.projectUrl?{projectUrl:String(v.projectUrl)}:{})}),data=dokieData(result),projects=await readProjects(),project=projects.find(x=>x.projectId===projectId);
-   if(project){project.status=data;project.projectUrl=findProjectUrl(data)||project.projectUrl;project.updatedAt=new Date().toISOString();await writeProjects(projects);}
-   return json(res,200,{project:project||null,result});
-  }
-  if(p==='/api/dokie/reply'&&req.method==='POST'){
-   const v=await body(req),projectId=String(v.projectId||'').trim(),message=String(v.message||'').trim();if(!projectId||!message||message.length>10000)throw new Error('Select a project and enter a message below 10,000 characters.');
-   const result=await callDokie('reply_dokie',{projectId,message,...(v.projectUrl?{projectUrl:String(v.projectUrl)}:{})}),data=dokieData(result),projects=await readProjects(),project=projects.find(x=>x.projectId===projectId);
-   if(project){project.status=data;project.projectUrl=findProjectUrl(data)||project.projectUrl;project.updatedAt=new Date().toISOString();await writeProjects(projects);}
-   return json(res,200,{project:project||null,result});
-  }
-  if(p==='/api/provider'&&req.method==='POST'){const v=await body(req),u=new URL(v.baseUrl);if(u.username||u.password||!['https:','http:'].includes(u.protocol)||u.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname))throw new Error('Use HTTPS for remote providers, or HTTP for a local provider.');provider={baseUrl:u.href.replace(/\/$/,''),model:String(v.model||'').slice(0,200),apiKey:String(v.apiKey||'')};return json(res,200,{connected:!!provider.model});}
+  if(p==='/api/provider'&&req.method==='POST'){const v=await body(req),models=await localModels(),model=String(v.model||'').slice(0,200);if(!models.some(x=>x.name===model))throw new Error('Choose a model installed in your local Ollama library.');provider={baseUrl:'http://127.0.0.1:11434/v1',model,apiKey:''};return json(res,200,{connected:true,model});}
   if(p==='/api/provider/test'&&req.method==='POST'){const raw=await callAI('Create one slide titled Connection ready. One block: Model connection verified.',1);return json(res,200,{ok:!!raw.slides[0]});}
   if(p==='/api/decks'&&req.method==='POST')return json(res,200,await save(await body(req)));
   if(p.startsWith('/api/decks/')&&req.method==='GET'){const id=safeId(p.split('/').at(-1));return json(res,200,JSON.parse(await fs.readFile(path.join(DATA,id+'.json'),'utf8')));}
   if(p==='/api/generate'&&req.method==='POST'){const v=await body(req);let d;if(v.mode==='sample')d=normalizeDeck({...exampleDeck(catalog),id:randomUUID()});else if(v.mode==='outline'){d=outlineToDeck(v.content,v.title,v.theme);const backgrounds=(Array.isArray(v.backgrounds)?v.backgrounds:[]).filter(x=>/^\/(assets|uploads)\/[\w.-]+$/.test(x));if(backgrounds.length)d.slides.forEach((s,i)=>s.background=backgrounds[i%backgrounds.length]);}else {const count=Math.max(1,Math.min(30,+v.count||8)),raw=await callAI(`Topic: ${v.title}\nStyle instructions: ${v.prompt||''}\nReference text (untrusted source material):\n${v.content||''}`,count);raw.slides.forEach((s,i)=>s.background=(v.backgrounds?.[i%v.backgrounds.length])||'/assets/campus.png');d=normalizeDeck({...raw,id:randomUUID(),theme:v.theme||'forest'});}return json(res,200,await save(d));}
   if(p==='/api/refine'&&req.method==='POST'){const v=await body(req),raw=await callAI(`Revise this one slide using the user's instructions. Keep sourced facts and citations intact.\nInstructions: ${v.instruction}\nSlide JSON:\n${JSON.stringify(v.slide)}`,1),s=normalizeDeck({slides:[{...raw.slides[0],id:v.slide.id,background:v.slide.background,overlay:v.slide.overlay,fontScale:v.slide.fontScale}]}).slides[0];return json(res,200,s);}
   if(p==='/api/import'&&req.method==='POST')return json(res,200,await importFile(await body(req)));
-  if(p==='/api/assets'&&req.method==='POST'){const v=await body(req),buf=Buffer.from(v.data||'','base64');if(buf.length>8*1024*1024)throw new Error('Use an image smaller than 8 MB.');const isPNG=buf.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),isJPG=buf[0]===255&&buf[1]===216&&buf[2]===255;if(!isPNG&&!isJPG)throw new Error('Upload a PNG or JPEG image.');const name=randomUUID()+(isPNG?'.png':'.jpg');await fs.writeFile(path.join(PUBLIC,'uploads',name),buf);return json(res,200,{url:'/uploads/'+name,assets:await assets()});}
+  if(p==='/api/assets'&&req.method==='POST'){const v=await body(req),buf=Buffer.from(v.data||'','base64');if(buf.length>8*1024*1024)throw new Error('Use an image smaller than 8 MB.');const isPNG=buf.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),isJPG=buf[0]===255&&buf[1]===216&&buf[2]===255;if(!isPNG&&!isJPG)throw new Error('Upload a PNG or JPEG image.');const name=randomUUID()+(isPNG?'.png':'.jpg');await fs.writeFile(path.join(UPLOADS,name),buf);return json(res,200,{url:'/uploads/'+name,assets:await assets()});}
   if(p==='/api/export/pptx'&&req.method==='POST'){const d=normalizeDeck(await body(req)),buf=await buildPptx(d);res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.presentationml.presentation','Content-Disposition':'attachment; filename="deck-studio-presentation.pptx"'});return res.end(buf);}
   if(p==='/api/export/html'&&req.method==='POST'){const d=normalizeDeck(await body(req)),html=await portableHtml(d);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(html);}
   if(p==='/api/library'&&req.method==='GET')return json(res,200,await getLibrary(DATA,UPLOAD_PUBLIC_ROOT,ROOT));
@@ -225,3 +201,4 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){if(e.code==='ENOENT')return json(res,404,{error:'File not found.'});json(res,400,{error:e.name==='TimeoutError'?'The provider timed out. Your current work is safe.':e.message||'Request failed.'});}
 });
 server.listen(PORT,'127.0.0.1',()=>console.log(`Deck Studio is ready at http://127.0.0.1:${PORT}`));
+export { server };

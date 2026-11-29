@@ -1,11 +1,14 @@
 {
   "name": "deck-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Local presentation workspace with Dokie MCP and editable PowerPoint export",
+  "description": "Private Windows desktop presentation studio powered by local Ollama models",
+  "main": "electron/main.cjs",
   "scripts": {
     "start": "node server.mjs",
+    "desktop": "electron .",
+    "dist:win": "electron-builder --win nsis portable",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": {
@@ -19,5 +22,38 @@
   },
   "overrides": {
     "image-size": "2.2.0"
+  },
+  "devDependencies": {
+    "electron": "40.10.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "ai.dokie.deckstudio.desktop",
+    "productName": "Deck Studio",
+    "asar": false,
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "public/**/*",
+      "data/**/*",
+      "*.mjs",
+      "*.cjs",
+      "package.json",
+      "!dokie.mjs",
+      "!tests/**/*",
+      "!.git/**/*"
+    ],
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

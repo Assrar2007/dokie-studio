@@ -1,24 +1,24 @@
-# Deck Studio
+# Deck Studio Desktop
 
-Local presentation workspace with Dokie MCP generation and a separate editable slide editor.
+Deck Studio is a private Windows presentation editor. It runs in its own desktop window, stores decks on this PC, and generates presentations with local Ollama models. It does not require a Dokie account, token, MCP server, or paid model API.
 
-Launch `Start Deck Studio.cmd` on Windows, or run `start.ps1` in PowerShell. The app prefers `http://127.0.0.1:4321`, reuses an existing Deck Studio server, and selects another free port through `4335` if that port belongs to another service. It binds only to `127.0.0.1`.
+## Build the Windows app
 
-## What works
+1. Install Node.js 22 or newer and Ollama on the development computer.
+2. Make sure Ollama has the models you want. This setup recognizes every model returned by `ollama list`; the current machine has `qwen2.5-coder:7b` and `phi4-mini:latest`.
+3. From this folder run `npm install` and `npm run dist:win`.
+4. Open `release/Deck Studio Setup 0.2.0.exe` to install, or run the portable `release/Deck Studio 0.2.0.exe` directly.
 
-- Create a presentation or visual through the `dokie` MCP endpoint.
-- Save Dokie project references locally, refresh status, send refinement instructions, and open a returned Dokie project URL.
-- Create/edit local slide decks, import TXT/Markdown/CSV/PDF/PPTX/DOCX text, present, and export editable PowerPoint, HTML, PDF via print, or project JSON.
-- Use the editor, sample deck, outline creation and exports without a Dokie credential. Dokie MCP generation is optional; its credential stays in the Windows user environment variable `DOKIE_MCP_TOKEN` and is never sent to the browser.
-- In **Models & sources**, add multiple local Ollama or OpenAI-compatible model endpoints and switch the active model. Model profiles and source lists stay in this browser; API keys stay in the browser session and server memory.
-- Add as many source profiles as needed. Built-in search adapters are available for Wikipedia, OpenAlex, Crossref, arXiv and Europe PMC. Other URLs are included as references for the selected model. The app does not cap the number of source profiles; individual providers can set their own rate limits and terms.
+The installed app starts Ollama when it is not already running, then opens Deck Studio in a native Windows window. Select the model in Settings. Qwen 2.5 Coder 7B is selected by default when available; Phi-4 Mini is also available.
 
-Dokie generation and editing depend on the connected account's actual plan and credits. The MCP server does not expose a subscription lookup. Dokie-generated slides remain in Dokie; this app does not import Dokie's proprietary project format into the local editor.
+## Local storage
 
-The local slide editor builds on the existing Frame Studio slide engine, with Deck Studio navigation and responsive styling. The workspace UI and Dokie MCP bridge are new. Local decks are saved under `data/`; exported files can be saved under `exports/`.
+Decks, uploads, and exports are kept under Deck Studio's per-user app data folder in Windows AppData. Removing the app does not delete that data folder.
 
-## Vercel deployment
+## Development
 
-The Vercel deployment uses a private Vercel Blob store for deck data, uploaded files, and library metadata. In the Vercel project, create a **private** Blob store and connect its `BLOB_READ_WRITE_TOKEN` to Preview and Production. Add `APP_PASSWORD` as an environment variable with a passphrase of at least 16 characters. To enable Dokie MCP on Vercel, add `DOKIE_MCP_TOKEN` as an environment variable; never commit either secret.
+- `npm start` runs the local web server for development.
+- `npm run desktop` runs the desktop shell.
+- `npm run dist:win` produces the Windows installer and portable executable in `release/`.
 
-Preview deployments are protected by Vercel Authentication. The production app also requires the workspace password. The local Windows launcher continues to use the filesystem and the `DOKIE_MCP_TOKEN` user environment variable.
+The desktop build binds its service to `127.0.0.1` only. Ollama is accessed through its local API at `127.0.0.1:11434`.
