@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Deck Studio · Local Desktop</title>
+  <title>Dokie Studio · Creative Workspace</title>
   <meta name="description" content="Local creative workspace for presentations, visual designs, drafts, and long-scroll documents.">
   <link rel="stylesheet" href="/workspace-complete.css">
 </head>
@@ -12,9 +12,9 @@
   <!-- Left Persistent Rail -->
   <aside class="app-sidebar" id="appSidebar">
     <div class="side-head">
-      <a class="dokie-logo" href="/" aria-label="Deck Studio home">
+      <a class="dokie-logo" href="/" aria-label="Dokie Studio home">
         <span class="dokie-mark">◉</span>
-        <b>deck <span class="logo-sub">studio</span></b>
+        <b>dokie <span class="logo-sub">studio</span></b>
       </a>
       <button id="collapseSidebar" class="collapse-side" title="Toggle compact sidebar (Ctrl+B)" aria-label="Toggle compact sidebar">◧</button>
     </div>
@@ -33,7 +33,7 @@
 
     <div class="task-history">
       <div class="history-caption-row">
-        <span class="history-caption">RECENT DECKS</span>
+        <span class="history-caption">RECENT TASKS</span>
         <span id="taskCountBadge" class="task-count-pill">0</span>
       </div>
       <div id="taskList" class="task-list" role="tree" aria-label="Recent tasks"></div>
@@ -45,10 +45,10 @@
     <footer class="sidebar-footer">
       <div class="account-row">
         <div class="account-avatar" title="Local User Profile">M</div>
-        <button class="credits" id="creditsBtn" type="button" title="Local model status">
+        <button class="credits" id="creditsBtn" type="button" title="View workspace provider quota & limits">
           <span class="credit-spark">✧</span>
           <b id="creditCount">Local</b>
-          <span class="quota-pill" id="quotaLabel">Ollama</span>
+          <span class="quota-pill" id="quotaLabel">Active</span>
         </button>
         <span class="footer-spacer"></span>
         <button id="signOutBtn" class="icon-tool-btn" type="button" title="Sign out" aria-label="Sign out" hidden>↪</button>
@@ -565,8 +565,8 @@
   <div class="settings-dialog-card">
     <button type="button" class="dialog-x" id="closeIntegrations">×</button>
     <span class="small-label">WORKSPACE SETTINGS</span>
-    <h2>Local Models &amp; Sources</h2>
-    <p class="settings-intro">Choose an Ollama model installed on this computer. Deck generation stays on your device.</p>
+    <h2>Models &amp; Sources</h2>
+    <p class="settings-intro">Configure local models (Ollama), OpenAI-compatible endpoints, or Dokie MCP tools.</p>
 
     <div class="settings-tabs" role="tablist">
       <button type="button" class="active" data-settings-tab="models">AI Models</button>
@@ -575,13 +575,34 @@
 
     <!-- Models Panel -->
     <section id="modelsPanel" class="settings-panel">
+      <label class="input-label">
+        Active Presentation Engine
+        <select id="creationEngine">
+          <option value="dokie">Dokie account · MCP generation</option>
+          <option value="provider">My connected model · Local generation</option>
+        </select>
+      </label>
+
       <div class="settings-note">
-        <strong>Local-only:</strong> No Dokie account, API key, subscription, or MCP server is used. Model speed depends on your computer.
+        <strong>Quota disclosure:</strong> Local models have no fee or query rate limits. Remote providers enforce their own token charges and rate tiers.
       </div>
 
-      <div class="section-title">Ollama models on this computer</div>
+      <div class="section-title">Saved Model Profiles</div>
       <div id="providerProfiles" class="settings-list"></div>
-      <button type="button" id="refreshModels" class="btn secondary">Refresh model list</button>
+
+      <form id="providerProfileForm" class="settings-add-form">
+        <strong>Add a Model Profile</strong>
+        <div class="settings-form-grid">
+          <label>Label<input id="profileName" placeholder="e.g. Local Ollama 3.2" required></label>
+          <label>Model ID<input id="profileModel" placeholder="e.g. llama3.2, mistral" required></label>
+          <label class="span-two">API Base URL<input id="profileUrl" type="url" placeholder="http://127.0.0.1:11434/v1" required></label>
+          <label class="span-two">API Key (optional for local models)<input id="profileKey" type="password" autocomplete="off" placeholder="Stored in browser session only"></label>
+        </div>
+        <div class="settings-form-actions">
+          <button class="btn primary-action" type="submit">Add model profile</button>
+          <span id="profileStatus" role="status"></span>
+        </div>
+      </form>
     </section>
 
     <!-- Sources Panel -->
