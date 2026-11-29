@@ -1,0 +1,21 @@
+/* Keep the same Dokie workspace navigation beside the presentation editor. */
+body.editor-page{display:grid;grid-template-columns:284px minmax(0,1fr);grid-template-rows:66px minmax(0,1fr);height:100vh;min-height:0;overflow:hidden;background:#f6f9fd}
+.editor-page>.editor-app-sidebar{grid-column:1;grid-row:1/3;position:relative;inset:auto;width:auto;height:100vh;min-height:0;border-radius:0 22px 22px 0;z-index:5}
+.editor-page>.topbar{grid-column:2;grid-row:1;min-width:0}
+.editor-page>.workspace{grid-column:2;grid-row:2;width:100%;height:calc(100vh - 66px);min-height:0}
+.editor-page .topbar .brand{display:none}
+.editor-page .topbar .workspace-link{margin-left:0}
+.editor-page .editor-app-sidebar .side-nav{display:flex}
+.editor-page .editor-app-sidebar .task-history{overflow:auto}
+.editor-page .editor-app-sidebar .task-row{width:100%;text-align:left}
+.editor-page .editor-app-sidebar .account-row{gap:9px}
+.editor-page .editor-app-sidebar .credits{display:flex}
+.editor-page .editor-app-sidebar .collapse-side{cursor:pointer}
+body.editor-page.sidebar-collapsed{grid-template-columns:76px minmax(0,1fr)}
+body.editor-page.sidebar-collapsed .editor-app-sidebar{padding-left:10px;padding-right:10px}
+body.editor-page.sidebar-collapsed .editor-app-sidebar .dokie-logo b,body.editor-page.sidebar-collapsed .editor-app-sidebar .side-nav:not(:first-child),body.editor-page.sidebar-collapsed .editor-app-sidebar .history-caption,body.editor-page.sidebar-collapsed .editor-app-sidebar .task-history .task-name,body.editor-page.sidebar-collapsed .editor-app-sidebar .account-avatar,body.editor-page.sidebar-collapsed .editor-app-sidebar .credits{display:none}
+body.editor-page.sidebar-collapsed .editor-app-sidebar .primary-nav{padding-left:0;padding-right:0}
+body.editor-page.sidebar-collapsed .editor-app-sidebar .side-nav{justify-content:center;font-size:0;padding:0}
+body.editor-page.sidebar-collapsed .editor-app-sidebar .task-row{justify-content:center;padding:0}
+@media(max-width:900px){body.editor-page{grid-template-columns:242px minmax(0,1fr)}.editor-page>.workspace{grid-template-columns:120px minmax(0,1fr) 190px}.editor-page .slidebar{min-width:0}.editor-page .thumbnails{padding:8px}.editor-page .thumbnail{min-width:0;padding:4px!important}.editor-page .thumb-preview{width:88px!important;height:50px!important;max-width:100%}.editor-page .thumb-title{font-size:9px}.editor-page .canvas-area{padding-left:12px;padding-right:12px}.editor-page .deck-toolbar{padding-left:12px;padding-right:12px}.editor-page .toolbar-actions{gap:4px}}
+@media(max-width:760px){body.editor-page,body.editor-page.sidebar-collapsed{display:block;height:auto;min-height:100vh;overflow:auto;grid-template-columns:1fr}.editor-page>.editor-app-sidebar{position:relative;width:100%;height:auto;max-height:96px;min-height:0;border-radius:0 0 16px 16px;padding:9px 14px;display:grid;grid-template-columns:1fr auto;grid-template-rows:36px 36px;overflow:hidden}.editor-page .editor-app-sidebar .side-head{grid-column:1/3;display:flex;justify-content:space-between;align-items:center}.editor-page .editor-app-sidebar .primary-nav{grid-column:1/3;display:flex;gap:8px;padding:2px 0}.editor-page .editor-app-sidebar .side-nav{width:auto;padding:7px 13px;font-size:13px;justify-content:flex-start}.editor-page .editor-app-sidebar .task-history,.editor-page .editor-app-sidebar .sidebar-spacer,.editor-page .editor-app-sidebar .sidebar-footer{display:none}.editor-page>.topbar{height:auto;min-height:62px}.editor-page>.workspace{height:auto;min-height:calc(100vh - 160px)}}

@@ -1,0 +1,114 @@
+[
+  {
+    "id": "1",
+    "url": "/assets/sdg-01.png",
+    "label": "Green campus",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "2",
+    "url": "/assets/sdg-02.png",
+    "label": "Community landscape",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "3",
+    "url": "/assets/sdg-03.png",
+    "label": "City and nature",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "4",
+    "url": "/assets/sdg-04.png",
+    "label": "SDG landscape",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "5",
+    "url": "/assets/sdg-05.png",
+    "label": "Community voices",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "6",
+    "url": "/assets/sdg-06.png",
+    "label": "Women in leadership",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "8",
+    "url": "/assets/sdg-08.png",
+    "label": "Community water",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "9",
+    "url": "/assets/sdg-09.png",
+    "label": "Education",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "11",
+    "url": "/assets/sdg-11.png",
+    "label": "Clean energy",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "13",
+    "url": "/assets/sdg-13.png",
+    "label": "Waste management",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "15",
+    "url": "/assets/sdg-15.png",
+    "label": "Campus pathway",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "16",
+    "url": "/assets/sdg-16.png",
+    "label": "Student collaboration",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "17",
+    "url": "/assets/sdg-17.png",
+    "label": "Learning space",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "18",
+    "url": "/assets/sdg-18.png",
+    "label": "A shared future",
+    "credit": "From your uploaded presentation",
+    "category": "Reference deck"
+  },
+  {
+    "id": "campus.png",
+    "url": "/assets/campus.png",
+    "label": "Campus collaboration",
+    "credit": "AI-generated illustration for this project",
+    "category": "Illustrations"
+  },
+  {
+    "id": "audit.png",
+    "url": "/assets/audit.png",
+    "label": "Water and energy audit",
+    "credit": "AI-generated illustration for this project",
+    "category": "Illustrations"
+  }
+]

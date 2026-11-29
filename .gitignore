@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+exports/
+outputs/
+public/uploads/
+*.log
+ANTIGRAVITY_DOKIE_WORKSPACE_PROMPT.md
+.DS_Store
+Thumbs.db

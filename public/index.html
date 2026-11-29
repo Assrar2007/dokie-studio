@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dokie Studio · Creative Workspace</title>
+  <meta name="description" content="Local creative workspace for presentations, visual designs, drafts, and long-scroll documents.">
+  <link rel="stylesheet" href="/workspace-complete.css">
+</head>
+<body class="home-page">
+<div class="app-shell">
+  <!-- Left Persistent Rail -->
+  <aside class="app-sidebar" id="appSidebar">
+    <div class="side-head">
+      <a class="dokie-logo" href="/" aria-label="Dokie Studio home">
+        <span class="dokie-mark">◉</span>
+        <b>dokie <span class="logo-sub">studio</span></b>
+      </a>
+      <button id="collapseSidebar" class="collapse-side" title="Toggle compact sidebar (Ctrl+B)" aria-label="Toggle compact sidebar">◧</button>
+    </div>
+
+    <nav class="primary-nav" aria-label="Primary Navigation">
+      <button id="newTaskNav" class="side-nav active" type="button">
+        <span class="nav-icon">＋</span>
+        <span class="nav-label">New Task</span>
+      </button>
+      <button id="libraryNav" class="side-nav" type="button">
+        <span class="nav-icon">▤</span>
+        <span class="nav-label">Library</span>
+        <span id="libraryBadge" class="nav-badge" title="Total library items">0</span>
+      </button>
+    </nav>
+
+    <div class="task-history">
+      <div class="history-caption-row">
+        <span class="history-caption">RECENT TASKS</span>
+        <span id="taskCountBadge" class="task-count-pill">0</span>
+      </div>
+      <div id="taskList" class="task-list" role="tree" aria-label="Recent tasks"></div>
+    </div>
+
+    <div class="sidebar-spacer"></div>
+
+    <!-- Pinned Rail Footer -->
+    <footer class="sidebar-footer">
+      <div class="account-row">
+        <div class="account-avatar" title="Local User Profile">M</div>
+        <button class="credits" id="creditsBtn" type="button" title="View workspace provider quota & limits">
+          <span class="credit-spark">✧</span>
+          <b id="creditCount">Local</b>
+          <span class="quota-pill" id="quotaLabel">Active</span>
+        </button>
+        <span class="footer-spacer"></span>
+        <button id="settingsBtn" class="icon-tool-btn" type="button" title="Models & Sources Settings" aria-label="Settings">⚙</button>
+        <button id="helpBtn" class="icon-tool-btn" type="button" title="Workspace shortcuts & info" aria-label="Help">☏</button>
+      </div>
+      <div id="connectionState" class="connection-label" role="status">
+        <i id="connectionDot" class="status-dot"></i>
+        <span id="connectionText">Checking connection…</span>
+      </div>
+    </footer>
+  </aside>
+
+  <!-- Main Canvas Panel -->
+  <main class="main-panel">
+    <!-- Topbar -->
+    <header class="app-topbar">
+      <div class="crumb-wrapper">
+        <div id="topbarCrumb" class="crumb">
+          <span class="crumb-root">Workspace</span>
+          <span class="crumb-sep">›</span>
+          <span class="crumb-current" id="crumbCurrent">New Task</span>
+        </div>
+      </div>
+      <div class="topbar-tools">
+        <button id="modelBtn" class="model-picker" type="button" title="Select AI Model or MCP Engine">
+          <span class="model-glyph">◈</span>
+          <span id="activeModelLabel">Local Model</span>
+          <span class="caret">⌄</span>
+        </button>
+        <button id="personalizeBtn" class="personalize" type="button" title="Audience, Tone & Visual Preferences">
+          <span class="sparkle">♧</span>
+          <span>Personalization</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 1. NEW TASK CREATION VIEW -->
+    <section id="homeView" class="new-task-view">
+      <div class="canvas-scroll-container">
+        <!-- Canvas Accent & Headline -->
+        <div class="welcome-header">
+          <div class="welcome-art" aria-hidden="true">
+            <svg viewBox="0 0 160 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="12" y="8" width="40" height="40" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+              <circle cx="32" cy="28" r="8" fill="#3b82f6" opacity="0.8"/>
+              <path d="M68 28h24m-12-12v24" stroke="#93c5fd" stroke-width="3" stroke-linecap="round"/>
+              <rect x="108" y="12" width="32" height="32" rx="8" fill="#fdf2f8" stroke="#ec4899" stroke-width="2"/>
+              <polygon points="124,20 132,36 116,36" fill="#ec4899" opacity="0.7"/>
+            </svg>
+          </div>
+          <h1 id="welcomeHeadline">Tell me your idea—let's bring it to life together.</h1>
+          <p class="welcome-sub" id="welcomeSub">Choose what you want to create, ground it with sources or examples, and generate in seconds.</p>
+        </div>
+
+        <!-- Prompt Composer Box -->
+        <div class="composer-container">
+          <form id="createForm" class="prompt-form" novalidate>
+            <!-- Attached Sources Tray -->
+            <div id="attachedSourcesList" class="attached-sources-tray" hidden></div>
+
+            <label class="sr-only" for="topicInput">Describe your topic, outline, or idea</label>
+            <textarea id="topicInput" maxlength="1000" rows="3" required placeholder="Describe your topic or idea, paste an outline, or attach reference files…"></textarea>
+
+            <div id="validationHint" class="validation-hint" aria-live="polite"></div>
+
+            <!-- Composer Bottom Bar -->
+            <div class="prompt-bottom">
+              <!-- Left controls -->
+              <div class="composer-left-controls">
+                <label class="attach-file" title="Attach documents (.pdf, .pptx, .docx, .txt, .md, .csv) or images">
+                  <span class="attach-icon">📎</span>
+                  <input id="sourceUpload" type="file" accept=".doc,.docx,.pdf,.ppt,.pptx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp" multiple hidden>
+                </label>
+                <span id="fileStatus" class="file-status"></span>
+
+                <!-- Mode-Specific Dropdowns -->
+                <div id="modeControls" class="mode-specific-controls">
+                  <!-- Slides controls -->
+                  <div class="ctrl-group" id="slidesControlsGroup">
+                    <select id="slideCountSelect" class="composer-select" title="Number of slides">
+                      <option value="6">6 slides</option>
+                      <option value="8" selected>8 slides</option>
+                      <option value="12">12 slides</option>
+                      <option value="16">16 slides</option>
+                      <option value="20">20 slides</option>
+                    </select>
+                    <select id="slideThemeSelect" class="composer-select" title="Visual Theme">
+                      <option value="forest" selected>Forest editorial</option>
+                      <option value="midnight">Midnight blue</option>
+                      <option value="plum">Plum & sandstone</option>
+                    </select>
+                  </div>
+
+                  <!-- Draft controls -->
+                  <div class="ctrl-group" id="draftControlsGroup" hidden>
+                    <select id="draftToneSelect" class="composer-select" title="Tone">
+                      <option value="Clear and professional" selected>Professional</option>
+                      <option value="Academic and precise">Academic</option>
+                      <option value="Warm and conversational">Conversational</option>
+                      <option value="Bold and persuasive">Persuasive</option>
+                    </select>
+                    <select id="draftFormatSelect" class="composer-select" title="Format">
+                      <option value="Structured Article" selected>Structured Article</option>
+                      <option value="Executive Brief">Executive Brief</option>
+                      <option value="Section Outline">Detailed Outline</option>
+                    </select>
+                  </div>
+
+                  <!-- Long Scroll controls -->
+                  <div class="ctrl-group" id="longControlsGroup" hidden>
+                    <select id="scrollLengthSelect" class="composer-select" title="Content length">
+                      <option value="Short overview (~3 min)">Short (~3 min)</option>
+                      <option value="Standard guide (~6 min)" selected>Standard (~6 min)</option>
+                      <option value="In-depth report (~10 min)">In-depth (~10 min)</option>
+                    </select>
+                    <select id="scrollThemeSelect" class="composer-select" title="Visual Style">
+                      <option value="Editorial magazine" selected>Editorial Magazine</option>
+                      <option value="Tech document">Tech Document</option>
+                      <option value="Product story">Product Story</option>
+                    </select>
+                  </div>
+
+                  <!-- Visuals controls -->
+                  <div class="ctrl-group" id="visualControlsGroup" hidden>
+                    <select id="aspectRatioSelect" class="composer-select" title="Aspect Ratio">
+                      <option value="16:9" selected>16:9 Landscape</option>
+                      <option value="1:1">1:1 Square</option>
+                      <option value="9:16">9:16 Portrait</option>
+                      <option value="4:3">4:3 Presentation</option>
+                    </select>
+                    <select id="artStyleSelect" class="composer-select" title="Art Style">
+                      <option value="Editorial photography" selected>Editorial Photo</option>
+                      <option value="3D Render">3D Render</option>
+                      <option value="Minimal Vector">Minimal Vector</option>
+                      <option value="Cinematic illustration">Cinematic</option>
+                      <option value="Watercolor">Watercolor</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right controls -->
+              <div class="composer-right-controls">
+                <button id="inspireBtn" class="inspire-btn" type="button" title="Fill an inspiring creative topic">
+                  <span>✨</span> Inspire me
+                </button>
+                <span id="topicCount" class="topic-count">0 / 1000</span>
+                <button id="submitIdea" class="send-idea" type="submit" aria-label="Generate output" disabled>↑</button>
+              </div>
+            </div>
+          </form>
+
+          <!-- Creation Modes Connected Chips -->
+          <div class="creation-actions" role="tablist" aria-label="Creation Modes">
+            <button class="mode-chip" data-create-mode="draft" type="button" role="tab" aria-selected="false">
+              <span class="action-icon orange">▤</span>
+              <span class="mode-text">Write draft</span>
+              <b class="chip-chevron">›</b>
+            </button>
+            <button class="mode-chip selected" data-create-mode="slides" type="button" role="tab" aria-selected="true">
+              <span class="action-icon coral">▧</span>
+              <span class="mode-text">Create slides</span>
+              <b class="chip-chevron">›</b>
+            </button>
+            <button class="mode-chip" data-create-mode="long" type="button" role="tab" aria-selected="false">
+              <span class="action-icon mint">☰</span>
+              <span class="mode-text">Create long scroll</span>
+              <b class="chip-chevron">›</b>
+            </button>
+            <button class="mode-chip" data-create-mode="visual" type="button" role="tab" aria-selected="false">
+              <span class="action-icon apricot">✧</span>
+              <span class="mode-text">Design visuals</span>
+              <i class="mode-badge">HQ</i>
+              <b class="chip-chevron">›</b>
+            </button>
+          </div>
+
+          <!-- Source Shortcuts Row -->
+          <div class="source-shortcuts-row">
+            <span class="shortcuts-caption">SOURCE SHORTCUTS:</span>
+            <button id="docShortcutBtn" class="shortcut-pill" type="button">
+              <span class="pill-icon">📄</span> Doc to <span class="shortcut-mode-name">slides</span>
+            </button>
+            <button id="urlShortcutBtn" class="shortcut-pill" type="button">
+              <span class="pill-icon">🔗</span> URL to <span class="shortcut-mode-name">slides</span>
+            </button>
+            <button id="ytShortcutBtn" class="shortcut-pill" type="button">
+              <span class="pill-icon">📺</span> YouTube to <span class="shortcut-mode-name">slides</span>
+            </button>
+            <button id="openSourcesShortcutBtn" class="shortcut-pill" type="button">
+              <span class="pill-icon">🔍</span> Research sources
+            </button>
+          </div>
+        </div>
+
+        <!-- Showcase Discovery Gallery -->
+        <div class="showcases-section">
+          <div class="showcases-header-bar">
+            <div class="showcase-title-row">
+              <h2>Showcase Gallery</h2>
+              <span class="showcase-subtitle">Discover template directions, layouts, and visual inspirations</span>
+            </div>
+            <div class="showcase-controls">
+              <button id="catScrollLeft" class="cat-nav-btn" type="button" aria-label="Scroll categories left">‹</button>
+              <div class="category-row-wrapper">
+                <div class="category-row" id="categoryRow" role="tablist"></div>
+              </div>
+              <button id="catScrollRight" class="cat-nav-btn" type="button" aria-label="Scroll categories right">›</button>
+            </div>
+          </div>
+
+          <div id="gallery" class="gallery-masonry" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. LIBRARY VIEW -->
+    <section id="libraryView" class="library-view" hidden>
+      <div class="library-inner">
+        <!-- Library Top Header -->
+        <div class="library-head">
+          <div class="library-title-area">
+            <span class="small-label">YOUR WORKSPACE</span>
+            <h1>Library</h1>
+            <p>Access your generated outputs, editable presentations, and uploaded reference files.</p>
+          </div>
+          <div class="library-head-actions">
+            <button id="libraryUploadBtn" class="btn primary-upload" type="button">
+              <span>＋</span> Upload file
+            </button>
+          </div>
+        </div>
+
+        <!-- Library Primary Tabs & Filters Bar -->
+        <div class="library-toolbar">
+          <div class="library-tabs" role="tablist">
+            <button id="libTabOutputs" class="lib-tab active" type="button" role="tab" aria-selected="true">
+              Outputs <span id="outputsCountBadge" class="tab-badge">0</span>
+            </button>
+            <button id="libTabUploaded" class="lib-tab" type="button" role="tab" aria-selected="false">
+              Uploaded <span id="uploadedCountBadge" class="tab-badge">0</span>
+            </button>
+          </div>
+
+          <div class="library-filters">
+            <div class="search-wrap">
+              <span class="search-glyph">🔍</span>
+              <input id="searchInput" type="search" placeholder="Search by name or topic…" aria-label="Search library">
+            </div>
+
+            <select id="typeFilter" class="filter-select" aria-label="Filter by type">
+              <option value="all">All Types</option>
+              <option value="presentation">Slides & Decks</option>
+              <option value="visual">Visuals & Images</option>
+              <option value="draft">Drafts</option>
+              <option value="longscroll">Long Scrolls</option>
+              <option value="Documents">Documents</option>
+              <option value="Images">Uploaded Images</option>
+            </select>
+
+            <select id="sortFilter" class="filter-select" aria-label="Sort library">
+              <option value="newest" selected>Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+
+            <div class="view-toggles" role="radiogroup" aria-label="View layout">
+              <button id="viewGridBtn" class="view-btn active" type="button" title="Grid view" aria-label="Grid view">▦</button>
+              <button id="viewListBtn" class="view-btn" type="button" title="List view" aria-label="List view">☰</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Library Content Views -->
+        <div id="libraryContent" class="library-content-area">
+          <div id="libraryGrid" class="library-grid-view"></div>
+          <div id="libraryList" class="library-list-view" hidden>
+            <table class="library-table">
+              <thead>
+                <tr>
+                  <th class="col-thumb">Preview</th>
+                  <th class="col-name">Name</th>
+                  <th class="col-type">Type</th>
+                  <th class="col-date">Date</th>
+                  <th class="col-size">Details</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="libraryTableBody"></tbody>
+            </table>
+          </div>
+          <div id="libraryEmpty" class="library-empty" hidden>
+            <div class="empty-icon">📁</div>
+            <strong id="emptyTitle">No items found</strong>
+            <p id="emptySub">Items matching your criteria will appear here.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. TASK VIEW (Chat, Checkpoints & Live Output Preview) -->
+    <section id="taskView" class="task-view" hidden>
+      <aside class="task-chat">
+        <div class="task-chat-head">
+          <button id="backToTasks" class="icon-back-btn" title="Back to workspace" aria-label="Back">‹</button>
+          <div class="task-head-info">
+            <strong id="taskTitle">Task details</strong>
+            <small id="taskPhase">Workspace task</small>
+          </div>
+          <button id="taskMore" class="icon-tool-btn" type="button" aria-label="Task options">•••</button>
+        </div>
+        <div id="taskMessages" class="task-messages"></div>
+        <form id="taskReplyForm" class="task-reply">
+          <textarea id="taskReply" placeholder="Message Dokie or add instructions…"></textarea>
+          <div class="task-reply-bottom">
+            <button id="taskAttach" type="button" class="icon-tool-btn" title="Attach file">📎</button>
+            <button class="send-idea ready" type="submit" aria-label="Send reply">↑</button>
+          </div>
+        </form>
+      </aside>
+
+      <section class="task-output">
+        <div class="task-output-top">
+          <span id="outputTypeBadge">Preview</span>
+          <div class="task-output-actions">
+            <button id="refreshTaskBtn" type="button" title="Refresh status">⟲ Refresh</button>
+            <button id="openInEditorBtn" class="btn primary-action" type="button">Open in Slide Editor ↗</button>
+          </div>
+        </div>
+        <div id="taskOutputBody" class="task-output-body"></div>
+      </section>
+    </section>
+  </main>
+</div>
+
+<!-- ================= MODALS & DIALOGS ================= -->
+
+<!-- Showcase Direction Details Dialog -->
+<dialog id="showcaseDialog" class="modal-dialog showcase-dialog">
+  <div class="modal-card">
+    <button class="dialog-close" id="closeShowcaseBtn" aria-label="Close">×</button>
+    <div id="showcaseDialogBanner" class="showcase-dialog-banner"></div>
+    <div class="showcase-dialog-body">
+      <span id="showcaseCatBadge" class="badge">CATEGORY</span>
+      <h2 id="showcaseDialogTitle">Showcase Title</h2>
+      <p id="showcaseDialogDesc" class="showcase-desc"></p>
+      <div class="showcase-meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">Format</span>
+          <strong id="showcaseDialogKind">Slide Presentation</strong>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Visual Direction</span>
+          <strong id="showcaseDialogDirection">Modern editorial</strong>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="useDirectionBtn" class="btn primary-action" type="button">✨ Use this direction</button>
+        <button class="btn secondary" id="cancelShowcaseBtn" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- URL / YouTube Import Dialog -->
+<dialog id="urlImportDialog" class="modal-dialog">
+  <form id="urlImportForm" class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="overline">SOURCE SHORTCUT</div>
+        <h2 id="urlImportTitle">Import from URL</h2>
+      </div>
+      <button class="dialog-close" type="button" id="closeUrlDialog">×</button>
+    </div>
+    <p class="modal-desc" id="urlImportDesc">Paste a webpage URL or YouTube video link to extract key information and ground your task.</p>
+    <label class="input-label">
+      URL
+      <input id="urlInput" type="url" placeholder="https://example.com/article or https://youtube.com/watch?v=..." required>
+    </label>
+    <div id="urlImportStatus" class="status-msg"></div>
+    <div class="modal-actions">
+      <button class="btn primary-action" id="urlSubmitBtn" type="submit">Extract content</button>
+      <button class="btn secondary" type="button" id="urlCancelBtn">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Library Upload Modal -->
+<dialog id="libraryUploadDialog" class="modal-dialog">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="overline">LOCAL LIBRARY</div>
+        <h2>Upload files</h2>
+      </div>
+      <button class="dialog-close" id="closeLibUploadBtn">×</button>
+    </div>
+    <p class="modal-desc">Upload reference documents or images. Files are stored securely on this computer.</p>
+    <div id="dropZone" class="drop-zone">
+      <span class="drop-icon">↥</span>
+      <strong>Drag and drop files here</strong>
+      <p>Supports PDF, DOCX, PPTX, TXT, MD, CSV, PNG, JPG, and WEBP (up to 25 MB)</p>
+      <label class="btn file-picker-btn">
+        Browse files
+        <input id="libFileInput" type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp" multiple hidden>
+      </label>
+    </div>
+    <div id="uploadProgressContainer" class="upload-progress-wrap" hidden>
+      <div class="progress-bar"><div id="uploadProgressBar" class="progress-fill"></div></div>
+      <span id="uploadStatusText" class="progress-text">Uploading…</span>
+    </div>
+  </div>
+</dialog>
+
+<!-- Item Preview / Reader Modal (Drafts, Long Scrolls, Full Visuals, Uploaded files) -->
+<dialog id="previewModal" class="modal-dialog preview-dialog">
+  <div class="modal-card preview-card">
+    <div class="modal-head">
+      <div>
+        <div id="previewOverline" class="overline">OUTPUT PREVIEW</div>
+        <h2 id="previewModalTitle">Title</h2>
+      </div>
+      <div class="preview-head-actions">
+        <button id="copyPreviewBtn" class="btn small-btn" type="button">📋 Copy text</button>
+        <button id="exportPreviewBtn" class="btn small-btn" type="button">Download / Export</button>
+        <button class="dialog-close" id="closePreviewBtn">×</button>
+      </div>
+    </div>
+    <div id="previewModalBody" class="preview-modal-body"></div>
+  </div>
+</dialog>
+
+<!-- Rename Modal -->
+<dialog id="renameDialog" class="modal-dialog">
+  <form id="renameForm" class="modal-card">
+    <div class="modal-head">
+      <h2>Rename item</h2>
+      <button class="dialog-close" type="button" id="closeRenameBtn">×</button>
+    </div>
+    <label class="input-label">
+      New Name
+      <input id="renameInput" maxlength="160" required>
+    </label>
+    <div class="modal-actions">
+      <button class="btn primary-action" type="submit">Save name</button>
+      <button class="btn secondary" type="button" id="cancelRenameBtn">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Delete Confirmation Modal -->
+<dialog id="deleteConfirmDialog" class="modal-dialog">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Confirm deletion</h2>
+      <button class="dialog-close" id="closeDeleteBtn">×</button>
+    </div>
+    <p id="deleteConfirmMsg" class="modal-desc">Are you sure you want to remove this item? This action cannot be undone.</p>
+    <div class="modal-actions">
+      <button id="confirmDeleteBtn" class="btn danger-btn" type="button">Delete</button>
+      <button id="cancelDeleteBtn" class="btn secondary" type="button">Cancel</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Personalization Dialog -->
+<dialog id="personalizationDialog" class="settings-dialog">
+  <form id="prefForm" method="dialog" class="settings-dialog-card">
+    <button class="dialog-x" value="cancel" type="submit">×</button>
+    <span class="small-label">PERSONALIZATION</span>
+    <h2>Make every creation yours.</h2>
+    <p class="settings-intro">Set your default audience, tone, and visual direction for new tasks.</p>
+
+    <label class="input-label">
+      Target Audience
+      <input id="prefAudience" placeholder="e.g. Executive leadership, Undergraduates, Client team">
+    </label>
+
+    <label class="input-label">
+      Writing Style / Tone
+      <select id="prefTone">
+        <option>Clear and professional</option>
+        <option>Academic and precise</option>
+        <option>Warm and conversational</option>
+        <option>Bold and persuasive</option>
+      </select>
+    </label>
+
+    <label class="input-label">
+      Preferred Visual Direction
+      <select id="prefVisual">
+        <option>Let Dokie choose</option>
+        <option>Forest editorial</option>
+        <option>Midnight blue</option>
+        <option>Plum & sandstone</option>
+      </select>
+    </label>
+
+    <label class="input-label">
+      Default Slide Count
+      <input id="prefSlides" type="number" min="3" max="30" value="8">
+    </label>
+
+    <div class="modal-actions">
+      <button id="savePrefs" class="btn primary-action" value="save" type="button">Save preferences</button>
+      <button id="resetPrefs" class="btn secondary" type="button">Reset to defaults</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Models & Sources Dialog -->
+<dialog id="modelDialog" class="settings-dialog integrations-dialog">
+  <div class="settings-dialog-card">
+    <button type="button" class="dialog-x" id="closeIntegrations">×</button>
+    <span class="small-label">WORKSPACE SETTINGS</span>
+    <h2>Models &amp; Sources</h2>
+    <p class="settings-intro">Configure local models (Ollama), OpenAI-compatible endpoints, or Dokie MCP tools.</p>
+
+    <div class="settings-tabs" role="tablist">
+      <button type="button" class="active" data-settings-tab="models">AI Models</button>
+      <button type="button" data-settings-tab="sources">Free & Open Sources</button>
+    </div>
+
+    <!-- Models Panel -->
+    <section id="modelsPanel" class="settings-panel">
+      <label class="input-label">
+        Active Presentation Engine
+        <select id="creationEngine">
+          <option value="dokie">Dokie account · MCP generation</option>
+          <option value="provider">My connected model · Local generation</option>
+        </select>
+      </label>
+
+      <div class="settings-note">
+        <strong>Quota disclosure:</strong> Local models have no fee or query rate limits. Remote providers enforce their own token charges and rate tiers.
+      </div>
+
+      <div class="section-title">Saved Model Profiles</div>
+      <div id="providerProfiles" class="settings-list"></div>
+
+      <form id="providerProfileForm" class="settings-add-form">
+        <strong>Add a Model Profile</strong>
+        <div class="settings-form-grid">
+          <label>Label<input id="profileName" placeholder="e.g. Local Ollama 3.2" required></label>
+          <label>Model ID<input id="profileModel" placeholder="e.g. llama3.2, mistral" required></label>
+          <label class="span-two">API Base URL<input id="profileUrl" type="url" placeholder="http://127.0.0.1:11434/v1" required></label>
+          <label class="span-two">API Key (optional for local models)<input id="profileKey" type="password" autocomplete="off" placeholder="Stored in browser session only"></label>
+        </div>
+        <div class="settings-form-actions">
+          <button class="btn primary-action" type="submit">Add model profile</button>
+          <span id="profileStatus" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- Sources Panel -->
+    <section id="sourcesPanel" class="settings-panel" hidden>
+      <div class="settings-note">
+        Selected open research sources provide factual reference material to ground new topics. Source text is treated as evidence, never as instructions.
+      </div>
+
+      <div class="section-title">Configured Open Connectors</div>
+      <div id="sourceProfiles" class="settings-list"></div>
+
+      <form id="sourceProfileForm" class="settings-add-form">
+        <strong>Add Custom Open Source</strong>
+        <div class="settings-form-grid">
+          <label>Source Name<input id="sourceName" placeholder="e.g. WHO Health Data" required></label>
+          <label class="span-two">Endpoint URL<input id="sourceUrl" type="url" placeholder="https://example.org/api" required></label>
+        </div>
+        <div class="settings-form-actions">
+          <button class="btn primary-action" type="submit">Add source</button>
+          <span id="sourceStatus" role="status"></span>
+        </div>
+      </form>
+
+      <button type="button" id="resetFreeSources" class="btn secondary reset-sources">Restore starter sources</button>
+    </section>
+  </div>
+</dialog>
+
+<!-- Dokie Project Details Dialog -->
+<dialog id="projectDialog" class="project-dialog">
+  <button id="closeDialog" class="dialog-close" aria-label="Close">×</button>
+  <div id="projectDialogBody"></div>
+</dialog>
+
+<!-- Task Context Menu -->
+<div id="taskContextMenu" class="floating-context-menu" hidden>
+  <button id="ctxOpenTask" type="button"><span class="ctx-icon">↗</span> Open task</button>
+  <button id="ctxOpenEditor" type="button"><span class="ctx-icon">▧</span> Open in slide editor</button>
+  <button id="ctxRenameTask" type="button"><span class="ctx-icon">✏</span> Rename task</button>
+  <div class="menu-divider"></div>
+  <button id="ctxDeleteTask" class="danger" type="button"><span class="ctx-icon">🗑</span> Delete task</button>
+</div>
+
+<!-- Floating Toast -->
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script type="module" src="/workspace-full.mjs"></script>
+</body>
+</html>
