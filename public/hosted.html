@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <title>Deck Studio — Local AI presentation app</title>
+  <meta name="description" content="Install Deck Studio, a private Windows presentation editor powered by local Ollama models.">
+  <style>
+    :root{color-scheme:light;--ink:#14233b;--muted:#60708a;--blue:#2869e8;--line:#dfe6f0}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0,#e2edff 0,transparent 42%),#f4f7fb;color:var(--ink);font:16px/1.6 Inter,Segoe UI,Arial,sans-serif}
+    main{width:min(960px,calc(100% - 32px));margin:48px auto 72px}
+    header{display:flex;align-items:center;gap:12px;font-weight:750;font-size:18px}
+    .mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--blue);color:white;font-size:20px;box-shadow:0 8px 24px #2869e833}
+    .hero,.panel{border:1px solid var(--line);background:#ffffffeb;border-radius:24px;box-shadow:0 20px 55px #213b5c0b}
+    .hero{margin-top:28px;padding:clamp(28px,6vw,64px)}
+    .eyebrow{text-transform:uppercase;letter-spacing:.14em;color:var(--blue);font-size:12px;font-weight:800}
+    h1{max-width:720px;margin:14px 0;font-size:clamp(36px,7vw,66px);line-height:1.04;letter-spacing:-.045em}
+    .lead{max-width:690px;color:var(--muted);font-size:19px}
+    .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+    a.button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border-radius:12px;text-decoration:none;font-weight:700}
+    .primary{background:var(--blue);color:white;box-shadow:0 8px 20px #2869e833}.secondary{border:1px solid var(--line);color:var(--ink);background:white}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}
+    .panel{padding:24px}.panel h2{margin:0 0 8px;font-size:21px;letter-spacing:-.02em}.panel p{margin:0;color:var(--muted)}
+    ol{padding-left:22px;margin:14px 0 0}li{padding:5px 0}code{padding:2px 6px;border:1px solid #e6ebf2;border-radius:6px;background:#f5f7fa;font-size:.9em}
+    .note{margin-top:18px;padding:16px 18px;border-left:3px solid var(--blue);border-radius:8px;background:#edf4ff;color:#314763}
+    footer{margin-top:22px;text-align:center;color:var(--muted);font-size:14px}
+    @media(max-width:680px){main{margin-top:24px}.grid{grid-template-columns:1fr}.hero{padding:28px 22px}.lead{font-size:17px}}
+  </style>
+</head>
+<body>
+  <main>
+    <header><span class="mark" aria-hidden="true">D</span><span>Deck Studio</span></header>
+    <section class="hero">
+      <div class="eyebrow">Windows desktop app · local AI</div>
+      <h1>Your presentations stay on your computer.</h1>
+      <p class="lead">Deck Studio is a native Windows presentation editor. It uses Ollama models installed on your PC, saves your decks locally, and works without a Dokie account, MCP connection, or paid AI API.</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/Assrar2007/dokie-studio">Get Deck Studio source</a>
+        <a class="button secondary" href="https://ollama.com/download/windows">Install Ollama</a>
+      </div>
+      <div class="note"><strong>This page is the setup guide.</strong> The slide editor runs as a Windows app so it can use your computer’s local models; it does not run inside this hosted page.</div>
+    </section>
+    <div class="grid">
+      <section class="panel">
+        <h2>Build the Windows app</h2>
+        <p>From the project folder on Windows:</p>
+        <ol>
+          <li>Install Node.js 22 or newer and Ollama.</li>
+          <li>Open the project folder in a terminal.</li>
+          <li>Run <code>npm install</code>, then <code>npm run dist:win</code>.</li>
+          <li>Open the installer or portable app from <code>release/</code>.</li>
+        </ol>
+      </section>
+      <section class="panel">
+        <h2>Use your local models</h2>
+        <p>Start Ollama and keep your preferred model installed. Deck Studio discovers the models available through your local Ollama service, including Qwen 2.5 Coder 7B and Phi-4 Mini on the development machine.</p>
+      </section>
+    </div>
+    <footer>Decks and exports remain in your Windows user data folder. <a href="https://github.com/Assrar2007/dokie-studio">View the project on GitHub</a>.</footer>
+  </main>
+</body>
+</html>
