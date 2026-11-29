@@ -17,7 +17,6 @@ let activeProject = null;
 let activeCategory = 'All Showcases';
 let preferences = {};
 let providerProfiles = [];
-let installedModels = [];
 let freeSources = [];
 let attachedSources = [];
 let currentLibraryTab = 'outputs'; // 'outputs' | 'uploaded'
@@ -645,18 +644,31 @@ async function submitTask(event) {
       const slideCount = Number($('slideCountSelect').value) || Number(preferences.slides) || 8;
       const slideTheme = $('slideThemeSelect').value || preferences.visual || 'forest';
 
-      if (!installedModels.length) throw new Error('Ollama is not running or no local models are installed. Start Ollama, then refresh the model list in Settings.');
-      btn.textContent = `Creating with ${localStorage.getItem('studio.activeModel') || installedModels[0].name}…`;
-      const deck = await api('/api/generate', {
-        mode: 'ai',
-        title: topic || 'Presentation Deck',
-        prompt: assembledContext,
-        count: slideCount,
-        theme: slideTheme
-      });
-      localStorage.setItem('deck.lastDeck', deck.id);
-      location.href = `/editor.html?id=${encodeURIComponent(deck.id)}`;
-      return;
+      if (localStorage.getItem('dokie.creationEngine') === 'provider') {
+        btn.textContent = 'Creating deck…';
+        const deck = await api('/api/generate', {
+          mode: 'ai',
+          title: topic || 'Presentation Deck',
+          prompt: assembledContext,
+          count: slideCount,
+          theme: slideTheme
+        });
+        localStorage.setItem('deck.lastDeck', deck.id);
+        location.href = `/editor.html?id=${encodeURIComponent(deck.id)}`;
+        return;
+      } else {
+        // Dokie Account / MCP mode
+        btn.textContent = 'Starting Dokie task…';
+        const res = await api('/api/dokie/create', {
+          kind: 'presentation',
+          topic,
+          context: assembledContext
+        });
+        projects.unshift(res.project);
+        renderRecentTasks();
+        openTask(res.project);
+        toast('Dokie task initiated!');
+      }
     }
 
     // Reset composer state
@@ -1093,27 +1105,84 @@ function renderRecentTasks() {
   const root = $('taskList');
   if (!root) return;
   root.replaceChildren();
-  $('taskCountBadge').textContent = String(decks.length);
-  if (!decks.length) {
+
+  const allTasks = [...projects];
+  $('taskCountBadge').textContent = String(allTasks.length);
+
+  if (!allTasks.length) {
     const empty = document.createElement('div');
     empty.className = 'muted-task';
-    empty.textContent = 'No saved decks yet';
+    empty.textContent = 'No recent tasks';
     root.append(empty);
     return;
   }
-  decks.slice(0, 15).forEach(deck => {
+
+  allTasks.slice(0, 15).forEach(task => {
+    const itemWrap = document.createElement('div');
+    itemWrap.className = 'task-item-wrap';
+
     const row = document.createElement('div');
-    row.className = 'task-row';
-    row.title = deck.title || 'Presentation deck';
+    const isSelected = activeProject?.localId === task.localId;
+    row.className = `task-row ${isSelected ? 'active' : ''}`;
+    row.title = task.topic || 'Workspace task';
+
+    const hasOutputs = Array.isArray(task.outputs) && task.outputs.length > 0;
+    const isExpanded = expandedTasks.has(task.localId);
+
+    const expandBtn = document.createElement('button');
+    expandBtn.type = 'button';
+    expandBtn.className = 'task-expand-btn';
+    expandBtn.textContent = hasOutputs ? (isExpanded ? '▾' : '▸') : '';
+    if (!hasOutputs) expandBtn.style.visibility = 'hidden';
+    expandBtn.onclick = e => {
+      e.stopPropagation();
+      if (isExpanded) expandedTasks.delete(task.localId);
+      else expandedTasks.add(task.localId);
+      renderRecentTasks();
+    };
+
     const typeGlyph = document.createElement('span');
     typeGlyph.className = 'task-type-glyph';
-    typeGlyph.textContent = '▧';
+    typeGlyph.textContent = task.kind === 'image' ? '✧' : '▧';
+
     const nameText = document.createElement('span');
     nameText.className = 'task-name-text';
-    nameText.textContent = deck.title || 'Untitled deck';
-    row.append(typeGlyph, nameText);
-    row.onclick = () => { location.href = `/editor.html?id=${encodeURIComponent(deck.id)}`; };
-    root.append(row);
+    nameText.textContent = task.topic || 'Untitled task';
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'task-more-btn';
+    moreBtn.textContent = '•••';
+    moreBtn.onclick = e => {
+      e.stopPropagation();
+      openItemContextMenu(e, task);
+    };
+
+    row.append(expandBtn, typeGlyph, nameText, moreBtn);
+    row.onclick = () => openTask(task);
+
+    itemWrap.append(row);
+
+    // Expandable Children
+    if (hasOutputs && isExpanded) {
+      const childWrap = document.createElement('div');
+      childWrap.className = 'task-children';
+
+      task.outputs.forEach(out => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'task-child-pill';
+        pill.innerHTML = `<span>▤</span> <span>${out.title || 'Generated Output'}</span>`;
+        pill.onclick = e => {
+          e.stopPropagation();
+          handleItemOpen(out);
+        };
+        childWrap.append(pill);
+      });
+      itemWrap.append(childWrap);
+    }
+
+    root.append(itemWrap);
   });
 }
 
@@ -1190,12 +1259,17 @@ function openTask(task) {
 // ================= DATA REFRESH & BOOTSTRAP =================
 async function refreshData() {
   try {
-    const [bootstrap, lib] = await Promise.all([api('/api/bootstrap'), api('/api/library')]);
+    const [bootstrap, dokie, lib] = await Promise.all([
+      api('/api/bootstrap'),
+      api('/api/dokie/projects'),
+      api('/api/library')
+    ]);
 
     token = bootstrap.token;
+    if ($('signOutBtn')) $('signOutBtn').hidden = !bootstrap.hosted;
     localStorage.setItem('dokie.frameToken', token);
     decks = bootstrap.decks || [];
-    installedModels = bootstrap.models || [];
+    projects = dokie.projects || [];
     libraryOutputs = lib.outputs || [];
     libraryUploads = lib.uploads || [];
 
@@ -1205,28 +1279,25 @@ async function refreshData() {
     $('outputsCountBadge').textContent = String(libraryOutputs.length);
     $('uploadedCountBadge').textContent = String(libraryUploads.length);
 
-    const activeName = localStorage.getItem('studio.activeModel') || bootstrap.provider?.model || '';
-    const active = installedModels.find(model => model.name === activeName) || installedModels[0];
+    // Connection Status
     const connState = $('connectionText');
     const connDot = $('connectionDot');
-    if (active) {
+    if (dokie.configured) {
       try {
-        await api('/api/provider', { model: active.name });
-        localStorage.setItem('studio.activeModel', active.name);
-        $('activeModelLabel').textContent = active.name;
-        connDot.className = 'status-dot on';
-        connState.textContent = `Ollama connected · ${installedModels.length} local model${installedModels.length === 1 ? '' : 's'}`;
-      } catch (error) {
+        const health = await api('/api/dokie/health');
+        const ready = health.tools && health.tools.includes('create_ppt');
+        connDot.className = `status-dot ${ready ? 'on' : 'off'}`;
+        connState.textContent = ready ? 'Dokie MCP connected' : 'Dokie offline';
+      } catch {
         connDot.className = 'status-dot off';
-        connState.textContent = `Ollama model unavailable: ${error.message}`;
+        connState.textContent = 'Dokie connection failed';
       }
     } else {
       connDot.className = 'status-dot off';
-      connState.textContent = 'Ollama not running · open Settings to refresh';
+      connState.textContent = 'Local only (No MCP token)';
     }
 
     renderRecentTasks();
-    renderProviderProfiles();
     if (!$('libraryView').hidden) renderLibrary();
 
   } catch (err) {
@@ -1239,33 +1310,59 @@ async function refreshData() {
 // ================= MODELS, SOURCES & SETTINGS =================
 function renderProviderProfiles() {
   const root = $('providerProfiles');
-  if (!root) return;
   root.replaceChildren();
-  const activeName = localStorage.getItem('studio.activeModel');
-  if (!installedModels.length) {
-    root.innerHTML = '<div class="settings-empty">No models detected. Make sure Ollama is installed and running, then refresh.</div>';
+  const activeId = localStorage.getItem('dokie.activeProvider');
+
+  if (!providerProfiles.length) {
+    root.innerHTML = '<div class="settings-empty">No custom models added yet. Add a local Ollama or OpenAI-compatible endpoint below.</div>';
     return;
   }
 
-  installedModels.forEach(model => {
+  providerProfiles.forEach(p => {
     const row = document.createElement('div');
     row.className = 'settings-row';
-    const isActive = model.name === activeName;
-    const profile = { id: model.name, name: model.name, model: model.name };
+    const isActive = p.id === activeId;
 
     row.innerHTML = `
       <div class="settings-row-info">
-        <strong>${model.name}</strong>
-        <span>${model.size ? `${(model.size / 1e9).toFixed(1)} GB` : 'Installed locally'}</span>
+        <strong>${p.name}</strong>
+        <span>${p.model} · ${p.baseUrl}</span>
       </div>
       <div class="settings-row-actions">
-        <button class="settings-small-button ${isActive ? 'selected' : ''}" type="button">${isActive ? 'Active' : 'Use model'}</button>
+        <button class="settings-small-button ${isActive ? 'selected' : ''}" type="button">${isActive ? 'Active' : 'Use'}</button>
+        <button class="settings-small-button test-btn" type="button">Test</button>
+        <button class="settings-small-button subtle-danger remove-btn" type="button">Remove</button>
       </div>
     `;
 
-    row.querySelector('.settings-small-button').onclick = async () => {
-      await activateProvider(profile);
+    row.querySelector('.settings-small-button:not(.test-btn):not(.remove-btn)').onclick = async () => {
+      await activateProvider(p);
       renderProviderProfiles();
+    };
+
+    row.querySelector('.test-btn').onclick = async () => {
+      const btn = row.querySelector('.test-btn');
+      btn.textContent = 'Testing…';
+      try {
+        await activateProvider(p);
+        await api('/api/provider/test');
+        toast(`${p.name}: Connection verified successfully!`);
+      } catch (e) {
+        toast(`${p.name} test failed: ${e.message}`);
+      } finally {
+        btn.textContent = 'Test';
+      }
+    };
+
+    row.querySelector('.remove-btn').onclick = () => {
+      providerProfiles = providerProfiles.filter(x => x.id !== p.id);
+      localStorage.setItem('dokie.providerProfiles', JSON.stringify(providerProfiles));
+      if (isActive) {
+        localStorage.removeItem('dokie.activeProvider');
+        $('activeModelLabel').textContent = 'Local Model';
+      }
+      renderProviderProfiles();
+      toast('Model profile removed.');
     };
 
     root.append(row);
@@ -1273,10 +1370,11 @@ function renderProviderProfiles() {
 }
 
 async function activateProvider(p) {
-  await api('/api/provider', { model: p.model });
-  localStorage.setItem('studio.activeModel', p.model);
+  const apiKey = sessionStorage.getItem(`dokie.key.${p.id}`) || '';
+  await api('/api/provider', { baseUrl: p.baseUrl, model: p.model, apiKey });
+  localStorage.setItem('dokie.activeProvider', p.id);
   $('activeModelLabel').textContent = p.name;
-  toast(`${p.name} is now the local presentation model.`);
+  toast(`${p.name} activated for generation.`);
 }
 
 function renderSourceProfiles() {
@@ -1524,11 +1622,31 @@ function bindEvents() {
     };
   });
 
-  $('refreshModels')?.addEventListener('click', async () => {
-    await refreshData();
+  $('providerProfileForm').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('profileName').value.trim();
+    const model = $('profileModel').value.trim();
+    const baseUrl = $('profileUrl').value.trim();
+    const key = $('profileKey').value.trim();
+
+    try {
+      const u = new URL(baseUrl);
+      if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Use HTTP or HTTPS');
+    } catch {
+      $('profileStatus').textContent = 'Please enter a valid URL.';
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const profile = { id, name, model, baseUrl };
+    providerProfiles.push(profile);
+    if (key) sessionStorage.setItem(`dokie.key.${id}`, key);
+    localStorage.setItem('dokie.providerProfiles', JSON.stringify(providerProfiles));
+
+    $('providerProfileForm').reset();
     renderProviderProfiles();
-    toast(installedModels.length ? `Found ${installedModels.length} local Ollama model(s).` : 'No Ollama models found. Start Ollama and try again.');
-  });
+    await activateProvider(profile);
+  };
 
   $('sourceProfileForm').onsubmit = e => {
     e.preventDefault();
@@ -1556,15 +1674,36 @@ function bindEvents() {
     if (decks[0]?.id) location.href = `/editor.html?id=${encodeURIComponent(decks[0].id)}`;
     else location.href = '/editor.html';
   };
+  $('refreshTaskBtn').onclick = async () => {
+    if (!activeProject?.projectId) return toast('Task updated.');
+    try {
+      const res = await api('/api/dokie/status', {
+        projectId: activeProject.projectId,
+        projectUrl: activeProject.projectUrl
+      });
+      if (res.project) Object.assign(activeProject, res.project);
+      openTask(activeProject);
+      toast('Status updated.');
+    } catch (e) {
+      toast(`Refresh: ${e.message}`);
+    }
+  };
+
   // Browser History popstate
   window.addEventListener('popstate', e => {
     const params = new URLSearchParams(location.search);
     const view = params.get('view');
     const tab = params.get('tab');
+    const taskId = params.get('task');
+
     if (view === 'library') {
       if (tab === 'uploaded') setLibraryTab('uploaded');
       else setLibraryTab('outputs');
       showView('library', false);
+    } else if (taskId) {
+      const task = projects.find(p => p.localId === taskId || p.projectId === taskId);
+      if (task) openTask(task);
+      else showView('home', false);
     } else {
       showView('home', false);
     }
@@ -1616,7 +1755,11 @@ async function uploadLibraryFiles(files) {
 async function init() {
   // Restore preferences & profiles
   try { preferences = JSON.parse(localStorage.getItem('dokie.preferences') || '{}'); } catch {}
+  try { providerProfiles = JSON.parse(localStorage.getItem('dokie.providerProfiles') || '[]'); } catch {}
   try { freeSources = JSON.parse(localStorage.getItem('dokie.freeSources') || 'null') || starterSources; } catch { freeSources = starterSources; }
+
+  const activeProfile = providerProfiles.find(p => p.id === localStorage.getItem('dokie.activeProvider'));
+  if (activeProfile) $('activeModelLabel').textContent = activeProfile.name;
 
   bindEvents();
   setMode('slides');
@@ -1624,11 +1767,29 @@ async function init() {
 
   await refreshData();
 
+  // The backend provider lives in memory, so restore the selected profile after a server restart.
+  if (activeProfile) {
+    try {
+      await api('/api/provider', {
+        baseUrl: activeProfile.baseUrl,
+        model: activeProfile.model,
+        apiKey: sessionStorage.getItem(`dokie.key.${activeProfile.id}`) || ''
+      });
+    } catch (err) {
+      console.warn('Could not restore the active model profile:', err);
+    }
+  }
+
   // Handle Initial Route
   const params = new URLSearchParams(location.search);
   if (params.get('view') === 'library') {
     if (params.get('tab') === 'uploaded') setLibraryTab('uploaded');
     showView('library', false);
+  } else if (params.has('task')) {
+    const taskId = params.get('task');
+    const task = projects.find(p => p.localId === taskId || p.projectId === taskId);
+    if (task) openTask(task);
+    else showView('home', false);
   } else {
     showView('home', false);
   }
