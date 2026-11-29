@@ -224,5 +224,7 @@ const server=http.createServer(async(req,res)=>{
   res.writeHead(200,{'Content-Type':types[path.extname(f)]||'application/octet-stream','Cache-Control':'no-cache','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'"});res.end(buf);
  }catch(e){if(e.code==='ENOENT')return json(res,404,{error:'File not found.'});json(res,400,{error:e.name==='TimeoutError'?'The provider timed out. Your current work is safe.':e.message||'Request failed.'});}
 });
-if(!IS_VERCEL)server.listen(PORT,'127.0.0.1',()=>console.log(`Deck Studio is ready at http://127.0.0.1:${PORT}`));
+if(IS_VERCEL)server.listen(PORT);
+else server.listen(PORT,'127.0.0.1',()=>console.log(`Deck Studio is ready at http://127.0.0.1:${PORT}`));
 export { server };
+export default server;
