@@ -2,7 +2,7 @@
 
 [**Open the Deck Studio setup page →**](https://dokie-studio-gamma.vercel.app/)
 
-The Vercel link above is a static setup page; the slide editor itself runs as a private Windows desktop app. It runs in its own desktop window, stores decks on this PC, and generates presentations with local Ollama models. It does not require a Dokie account, token, MCP server, or paid model API.
+The Vercel link above is a static setup page. Deck Studio itself is a private Windows desktop app that stores decks on this PC and generates presentations with local Ollama models. It does not require a Dokie account, token, MCP server, or paid model API.
 
 ## Build the Windows app
 
