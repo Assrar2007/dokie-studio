@@ -1,4 +1,4 @@
-import fs from 'node:fs/promises';
+import { fs } from './storage.mjs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 

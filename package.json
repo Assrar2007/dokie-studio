@@ -1,7 +1,23 @@
 {
-  "name": "deck-studio", "version": "0.1.0", "private": true, "type": "module",
+  "name": "deck-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
   "description": "Local presentation workspace with Dokie MCP and editable PowerPoint export",
-  "scripts": { "start": "node server.mjs", "test": "node --test tests/*.test.mjs" },
-  "engines": { "node": ">=22" },
-  "dependencies": { "jszip": "3.10.1", "pdfjs-dist": "5.6.205", "pptxgenjs": "4.0.1" }
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@vercel/blob": "2.3.0",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "6.2.108",
+    "pptxgenjs": "4.0.1"
+  },
+  "overrides": {
+    "image-size": "2.2.0"
+  }
 }

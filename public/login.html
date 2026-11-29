@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Sign in · Dokie Studio</title>
+  <link rel="stylesheet" href="/auth.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="loginTitle">
+      <div class="brand-mark" aria-hidden="true">◉</div>
+      <p class="eyebrow">PRIVATE WORKSPACE</p>
+      <h1 id="loginTitle">Welcome back</h1>
+      <p class="intro">Sign in to open your Dokie Studio projects.</p>
+      <form id="loginForm">
+        <label for="password">Workspace password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="16" required autofocus>
+        <button id="loginButton" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <p id="loginMessage" class="message" role="status" aria-live="polite"></p>
+      </form>
+      <p class="footnote">Your session lasts eight hours. Only this app’s owner should use this password.</p>
+    </section>
+  </main>
+</body>
+</html>

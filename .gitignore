@@ -10,3 +10,6 @@ public/uploads/
 ANTIGRAVITY_DOKIE_WORKSPACE_PROMPT.md
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*

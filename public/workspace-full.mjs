@@ -253,6 +253,10 @@ async function api(url, body) {
   } catch {
     throw new Error(`Request failed (${response.status}).`);
   }
+  if (response.status === 401) {
+    location.replace('/');
+    throw new Error('Your workspace session expired. Sign in again.');
+  }
   if (!response.ok) {
     throw new Error(data.error || `Request failed (${response.status}).`);
   }
@@ -1262,6 +1266,7 @@ async function refreshData() {
     ]);
 
     token = bootstrap.token;
+    if ($('signOutBtn')) $('signOutBtn').hidden = !bootstrap.hosted;
     localStorage.setItem('dokie.frameToken', token);
     decks = bootstrap.decks || [];
     projects = dokie.projects || [];
@@ -1599,6 +1604,9 @@ function bindEvents() {
     $('modelDialog').showModal();
   };
   $('settingsBtn').onclick = () => $('modelBtn').click();
+  $('signOutBtn').onclick = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } finally { location.replace('/'); }
+  };
   $('creditsBtn').onclick = () => $('modelBtn').click();
   $('closeIntegrations').onclick = () => $('modelDialog').close();
 

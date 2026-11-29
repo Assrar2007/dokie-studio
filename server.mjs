@@ -1,9 +1,11 @@
 import http from 'node:http';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
+import JSZip from 'jszip';
+import PptxGenJS from './server-deps.cjs';
+import { fs, DATA_ROOT, PUBLIC_ROOT, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT, IS_VERCEL } from './storage.mjs';
+import { authConfigured, clearSessionCookie, hasSession, passwordMatches, sameOrigin, sessionCookie } from './auth.mjs';
 import { callDokie, dokieConfigured, probeDokie } from './dokie.mjs';
 import { normalizeDeck, scene, fitText, outlineToDeck, LAYOUTS } from './public/lib/model.mjs';
 import { exampleDeck } from './public/lib/seed.mjs';
@@ -19,19 +21,12 @@ import {
   generateVisual,
   fetchUrlContent
 } from './library-store.mjs';
-const ROOT=path.dirname(fileURLToPath(import.meta.url)),PUBLIC=path.join(ROOT,'public'),DATA=process.env.FRAME_DATA_DIR||path.join(ROOT,'data'),PORT=Number(process.env.PORT||4321);
-const localRequire=createRequire(import.meta.url);
-const userHome=process.env.USERPROFILE||process.env.HOME||'';
-const fallbackModules=userHome?path.join(userHome,'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','node_modules'):'';
-const runtimeModules=process.env.FRAME_RUNTIME_MODULES||fallbackModules;
-const depRequire=runtimeModules?createRequire(path.join(runtimeModules,'_frame.cjs')):localRequire;
-function dependency(n){try{return localRequire(n);}catch{try{return depRequire(n);}catch{return createRequire(path.join(runtimeModules,n,'package.json'))(n);}}}
-const JSZip=dependency('jszip'),PptxGenJS=dependency('pptxgenjs');
+const ROOT=path.dirname(fileURLToPath(import.meta.url)),PUBLIC=PUBLIC_ROOT,DATA=DATA_ROOT,UPLOADS=UPLOADS_ROOT,PORT=Number(process.env.PORT||4321);
 const TOKEN=randomBytes(24).toString('hex');
 let provider={baseUrl:'http://127.0.0.1:11434/v1',model:'',apiKey:''};
 async function localModel(){try{const r=await fetch('http://127.0.0.1:11434/api/tags',{signal:AbortSignal.timeout(2500)});if(!r.ok)return '';const models=(await r.json()).models||[];return models.sort((a,b)=>(a.size||0)-(b.size||0))[0]?.name||'';}catch{return '';}}
-await fs.mkdir(DATA,{recursive:true});await fs.mkdir(path.join(PUBLIC,'uploads'),{recursive:true});
-await initLibraryStore(DATA, PUBLIC);
+await fs.mkdir(DATA,{recursive:true});await fs.mkdir(UPLOADS,{recursive:true});
+await initLibraryStore(DATA, UPLOAD_PUBLIC_ROOT);
 const catalog=JSON.parse(await fs.readFile(path.join(PUBLIC,'assets/catalog.json'),'utf8'));
 try{await fs.access(path.join(DATA,'sustainability-example.json'));}catch{await fs.writeFile(path.join(DATA,'sustainability-example.json'),JSON.stringify(exampleDeck(catalog),null,2));}
 const safeId=id=>{if(!/^[\w-]{1,80}$/.test(id))throw new Error('Invalid deck ID');return id;};
@@ -53,8 +48,8 @@ async function searchOpenSource(type,query){const q=String(query).trim().slice(0
  if(type==='europepmc'){const u=new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');u.search=new URLSearchParams({query:q,format:'json',pageSize:'4'});const d=await sourceJson(u);return(d.resultList?.result||[]).map(x=>({title:x.title||'Untitled article',text:`${x.authorString||''}${x.firstPublicationDate?` · ${x.firstPublicationDate}`:''}${x.abstractText?` · ${stripMarkup(x.abstractText).slice(0,350)}`:''}`.slice(0,450),url:x.doi?`https://doi.org/${x.doi}`:x.id?`https://europepmc.org/article/${x.source}/${x.id}`:'https://europepmc.org',source:'Europe PMC'}));}
  return[];}
 async function save(deck){const d=normalizeDeck(deck),dest=path.join(DATA,safeId(d.id)+'.json'),tmp=dest+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(d,null,2));await fs.rename(tmp,dest);return d;}
-async function assets(){const extra=(await fs.readdir(path.join(PUBLIC,'uploads'))).filter(n=>/\.(png|jpg)$/.test(n)).map(n=>({id:n,url:'/uploads/'+n,label:'Uploaded image',credit:'Your upload',category:'Uploads'}));return [...catalog,...extra];}
-function assetPath(url){if(!/^\/(assets|uploads)\/[\w.-]+\.(png|jpe?g|webp)$/i.test(url))throw new Error('Use an image from the local library.');return path.join(PUBLIC,url.slice(1));}
+async function assets(){const extra=(await fs.readdir(UPLOADS)).filter(n=>/\.(png|jpg)$/.test(n)).map(n=>({id:n,url:'/uploads/'+n,label:'Uploaded image',credit:'Your upload',category:'Uploads'}));return [...catalog,...extra];}
+function assetPath(url){if(!/^\/(assets|uploads)\/[\w.-]+\.(png|jpe?g|webp)$/i.test(url))throw new Error('Use an image from the local library.');return url.startsWith('/uploads/')?path.join(UPLOADS,path.basename(url)):path.join(PUBLIC,url.slice(1));}
 async function buildPptx(deck){
  const pptx=new PptxGenJS();pptx.defineLayout({name:'FRAME',width:13.333333,height:7.5});pptx.layout='FRAME';pptx.author='Deck Studio';pptx.subject='Created locally with Deck Studio';pptx.title=deck.title;pptx.lang='en-IN';
  for(const s of deck.slides){const slide=pptx.addSlide();slide.background={color:'102B30'};
@@ -91,7 +86,7 @@ async function importFile(file){
   for(const f of files.slice(0,60)){const s=xmlText(await f.async('string'),'a:t');if(s.trim())parts.push(s);else blank++;}
   return {text:parts.join('\n\n---\n\n').slice(0,100000),notice:`Imported editable text from ${parts.length} slides. ${blank?`${blank} empty slides skipped. `:''}Source design and images are not reconstructed.`};
  }
- if(ext==='.pdf'){let modulePath;try{modulePath=localRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs');}catch{modulePath=depRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs');}const pdfjs=await import(pathToFileURL(modulePath));const doc=await pdfjs.getDocument({data:new Uint8Array(buf),isEvalSupported:false,useSystemFonts:true}).promise;try{const parts=[];for(let i=1;i<=Math.min(doc.numPages,60);i++){const page=await doc.getPage(i);const tc=await page.getTextContent();parts.push(tc.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join(''));}const text=parts.join('\n\n---\n\n').slice(0,100000);if(!text.trim())throw new Error('No text found. Scanned PDFs need OCR before importing.');return {text,notice:'PDF text imported (up to 60 pages). Review reading order before generating.'};}finally{await doc.destroy();}}
+ if(ext==='.pdf'){const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');const doc=await pdfjs.getDocument({data:new Uint8Array(buf),isEvalSupported:false,useSystemFonts:true}).promise;try{const parts=[];for(let i=1;i<=Math.min(doc.numPages,60);i++){const page=await doc.getPage(i);const tc=await page.getTextContent();parts.push(tc.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join(''));}const text=parts.join('\n\n---\n\n').slice(0,100000);if(!text.trim())throw new Error('No text found. Scanned PDFs need OCR before importing.');return {text,notice:'PDF text imported (up to 60 pages). Review reading order before generating.'};}finally{await doc.destroy();}}
  throw new Error('Supported sources: TXT, Markdown, CSV, PDF, PPTX and DOCX.');
 }
 async function callAI(prompt,slideCount=8){
@@ -104,10 +99,29 @@ async function callAI(prompt,slideCount=8){
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
  try{
-  if(!['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)){json(res,403,{error:'Local access only.'});return;}
-  const u=new URL(req.url,'http://127.0.0.1:'+PORT),p=u.pathname;
-  if(!['GET','HEAD'].includes(req.method)){if(req.headers['x-frame-token']!==TOKEN||req.headers.origin&&!['http://127.0.0.1:'+PORT,'http://localhost:'+PORT].includes(req.headers.origin)){json(res,403,{error:'Reload the app to renew your local session.'});return;}}
-  if(p==='/api/bootstrap'){if(!provider.model){const model=await localModel();if(model)provider.model=model;}const decks=[];for(const n of await fs.readdir(DATA)){if(n.endsWith('.json')&&n!=='dokie-projects.json')try{const d=JSON.parse(await fs.readFile(path.join(DATA,n),'utf8'));if(!Array.isArray(d.slides))continue;decks.push({id:d.id,title:d.title,count:d.slides.length,updatedAt:d.updatedAt});}catch{}}return json(res,200,{app:'dokie-deck-studio',version:'0.1.0',token:TOKEN,assets:await assets(),decks:decks.sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt))),provider:{baseUrl:provider.baseUrl,model:provider.model,connected:!!provider.model},dokieConfigured:dokieConfigured()});}
+  const host=req.headers.host||'127.0.0.1:'+PORT;
+  if(!IS_VERCEL&&!['127.0.0.1:'+PORT,'localhost:'+PORT].includes(host)){json(res,403,{error:'Local access only.'});return;}
+  const u=new URL(req.url,'http://'+host),p=u.pathname;
+  if(IS_VERCEL&&p==='/api/auth/session'&&req.method==='GET')return json(res,200,{configured:authConfigured(),authenticated:hasSession(req)});
+  if(IS_VERCEL&&p==='/api/auth/login'&&req.method==='POST'){
+   if(!sameOrigin(req))return json(res,403,{error:'Sign-in must come from this site.'});
+   if(!authConfigured())return json(res,503,{error:'Set APP_PASSWORD to a passphrase of at least 16 characters in the Vercel project settings.'});
+   const v=await body(req);if(!passwordMatches(String(v.password||'')))return json(res,401,{error:'Incorrect password.'});
+   res.setHeader('Set-Cookie',sessionCookie());return json(res,200,{authenticated:true});
+  }
+  if(IS_VERCEL&&p==='/api/auth/logout'&&req.method==='POST'){
+   if(!sameOrigin(req))return json(res,403,{error:'Sign-out must come from this site.'});
+   res.setHeader('Set-Cookie',clearSessionCookie());return json(res,200,{authenticated:false});
+  }
+  if(IS_VERCEL&&!hasSession(req)){
+   if(p==='/'||p==='/login'||p==='/login.html'){const page=await fs.readFile(path.join(PUBLIC,'login.html'));res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});return res.end(page);}
+   if(p.startsWith('/api/'))return json(res,401,{error:'Sign in to continue.'});
+   if(p.startsWith('/uploads/'))return json(res,401,{error:'Sign in to view this file.'});
+   if(!['/login.js','/auth.css'].includes(p)&&!p.startsWith('/assets/'))return json(res,404,{error:'File not found.'});
+  }
+  if(!IS_VERCEL&&!['GET','HEAD'].includes(req.method)){if(req.headers['x-frame-token']!==TOKEN||req.headers.origin&&!['http://127.0.0.1:'+PORT,'http://localhost:'+PORT].includes(req.headers.origin)){json(res,403,{error:'Reload the app to renew your local session.'});return;}}
+  if(IS_VERCEL&&!['GET','HEAD'].includes(req.method)&&!sameOrigin(req))return json(res,403,{error:'This request must come from this site.'});
+  if(p==='/api/bootstrap'){if(!provider.model){const model=await localModel();if(model)provider.model=model;}const decks=[];for(const n of await fs.readdir(DATA)){if(n.endsWith('.json')&&n!=='dokie-projects.json')try{const d=JSON.parse(await fs.readFile(path.join(DATA,n),'utf8'));if(!Array.isArray(d.slides))continue;decks.push({id:d.id,title:d.title,count:d.slides.length,updatedAt:d.updatedAt});}catch{}}return json(res,200,{app:'dokie-deck-studio',version:'0.1.0',hosted:IS_VERCEL,token:TOKEN,assets:await assets(),decks:decks.sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt))),provider:{baseUrl:provider.baseUrl,model:provider.model,connected:!!provider.model},dokieConfigured:dokieConfigured()});}
   if(p==='/api/dokie/projects'&&req.method==='GET')return json(res,200,{projects:await readProjects(),configured:dokieConfigured()});
   if(p==='/api/dokie/health'&&req.method==='GET')return json(res,200,await probeDokie());
   if(p==='/api/sources/search'&&req.method==='POST'){const v=await body(req),query=String(v.query||'').trim(),types=[...new Set((Array.isArray(v.types)?v.types:[]).filter(x=>['wikipedia','openalex','crossref','arxiv','europepmc'].includes(x)))];if(!query||query.length>500)throw new Error('Enter a topic of 1–500 characters to search the selected open sources.');const settled=await Promise.allSettled(types.map(type=>searchOpenSource(type,query)));const results=[],unavailable=[];settled.forEach((r,i)=>{if(r.status==='fulfilled')results.push(...r.value);else unavailable.push({source:types[i],message:r.reason?.message||'Unavailable'});});return json(res,200,{results,unavailable});}
@@ -140,10 +154,10 @@ const server=http.createServer(async(req,res)=>{
   if(p==='/api/assets'&&req.method==='POST'){const v=await body(req),buf=Buffer.from(v.data||'','base64');if(buf.length>8*1024*1024)throw new Error('Use an image smaller than 8 MB.');const isPNG=buf.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),isJPG=buf[0]===255&&buf[1]===216&&buf[2]===255;if(!isPNG&&!isJPG)throw new Error('Upload a PNG or JPEG image.');const name=randomUUID()+(isPNG?'.png':'.jpg');await fs.writeFile(path.join(PUBLIC,'uploads',name),buf);return json(res,200,{url:'/uploads/'+name,assets:await assets()});}
   if(p==='/api/export/pptx'&&req.method==='POST'){const d=normalizeDeck(await body(req)),buf=await buildPptx(d);res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.presentationml.presentation','Content-Disposition':'attachment; filename="deck-studio-presentation.pptx"'});return res.end(buf);}
   if(p==='/api/export/html'&&req.method==='POST'){const d=normalizeDeck(await body(req)),html=await portableHtml(d);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(html);}
-  if(p==='/api/library'&&req.method==='GET')return json(res,200,await getLibrary(DATA,PUBLIC,ROOT));
+  if(p==='/api/library'&&req.method==='GET')return json(res,200,await getLibrary(DATA,UPLOAD_PUBLIC_ROOT,ROOT));
   if(p==='/api/library/upload'&&req.method==='POST'){
     const v=await body(req);
-    const item=await addUpload(DATA,PUBLIC,v);
+    const item=await addUpload(DATA,UPLOAD_PUBLIC_ROOT,v);
     let extracted=null;
     try{
       const ext=path.extname(item.name).toLowerCase();
@@ -154,7 +168,7 @@ const server=http.createServer(async(req,res)=>{
     return json(res,200,{item,extracted});
   }
   if(p==='/api/library/rename'&&req.method==='POST')return json(res,200,await renameLibraryItem(DATA,await body(req)));
-  if(p==='/api/library/delete'&&req.method==='POST')return json(res,200,await deleteLibraryItem(DATA,PUBLIC,await body(req)));
+  if(p==='/api/library/delete'&&req.method==='POST')return json(res,200,await deleteLibraryItem(DATA,UPLOAD_PUBLIC_ROOT,await body(req)));
   if(p==='/api/sources/fetch-url'&&req.method==='POST'){
     const v=await body(req);
     return json(res,200,await fetchUrlContent(v.url));
@@ -181,7 +195,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(p==='/api/generate/visual'&&req.method==='POST'){
     const v=await body(req);
-    const visual=await generateVisual(v,PUBLIC);
+    const visual=await generateVisual(v,UPLOAD_PUBLIC_ROOT);
     await saveOutput(DATA,visual);
     if(v.taskId){
       const projects=await readProjects(),p=projects.find(x=>x.localId===v.taskId);
@@ -206,7 +220,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(p.startsWith('/api/'))return json(res,404,{error:'API route not found.'});
   if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed.'});
-  const relative=decodeURIComponent(p==='/'?'/index.html':p),f=path.resolve(PUBLIC,'.'+relative);if(!f.startsWith(PUBLIC+path.sep))return json(res,403,{error:'Path not allowed.'});const buf=await fs.readFile(f),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml'};
+  const relative=decodeURIComponent(p==='/'?'/index.html':p),uploadRequest=relative.startsWith('/uploads/'),staticRoot=uploadRequest?UPLOAD_PUBLIC_ROOT:PUBLIC,f=path.resolve(staticRoot,'.'+relative);if(!f.startsWith(staticRoot+path.sep))return json(res,403,{error:'Path not allowed.'});const buf=await fs.readFile(f),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml'};
   res.writeHead(200,{'Content-Type':types[path.extname(f)]||'application/octet-stream','Cache-Control':'no-cache','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'"});res.end(buf);
  }catch(e){if(e.code==='ENOENT')return json(res,404,{error:'File not found.'});json(res,400,{error:e.name==='TimeoutError'?'The provider timed out. Your current work is safe.':e.message||'Request failed.'});}
 });
