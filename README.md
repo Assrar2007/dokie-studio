@@ -1,5 +1,7 @@
 # Deck Studio Desktop
 
+[**Open the live app on Vercel →**](https://dokie-studio-gamma.vercel.app/)
+
 Deck Studio is a private Windows presentation editor. It runs in its own desktop window, stores decks on this PC, and generates presentations with local Ollama models. It does not require a Dokie account, token, MCP server, or paid model API.
 
 ## Build the Windows app
