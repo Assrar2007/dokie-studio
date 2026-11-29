@@ -1,8 +1,8 @@
 # Deck Studio Desktop
 
-[**Open the Deck Studio setup page →**](https://dokie-studio-gamma.vercel.app/)
+[**Open Deck Studio →**](https://dokie-studio-gamma.vercel.app/)
 
-The Vercel link above is a static setup page. Deck Studio itself is a private Windows desktop app that stores decks on this PC and generates presentations with local Ollama models. It does not require a Dokie account, token, MCP server, or paid model API.
+The Vercel link opens the hosted workspace. You can connect an OpenAI-compatible model endpoint or use the optional Dokie MCP integration there. To generate with Ollama models installed on this PC without a Dokie account or hosted API, build and run the Windows desktop app below.
 
 ## Build the Windows app
 
