@@ -19,12 +19,21 @@ const MB = 1024 * 1024, IMAGE_LIMIT = 8 * MB;
 const LOCAL_HOSTS = ['127.0.0.1:' + PORT, 'localhost:' + PORT];
 const fail = (status, message, code) => Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 
-await fs.mkdir(DATA, { recursive: true });
-await fs.mkdir(UPLOADS, { recursive: true });
-await initLibraryStore(DATA, UPLOAD_PUBLIC_ROOT);
 const catalog = JSON.parse(await fs.readFile(path.join(PUBLIC, 'assets/catalog.json'), 'utf8'));
 const sampleFile = path.join(DATA, 'sustainability-example.json');
-try { await fs.access(sampleFile); } catch { await fs.writeFile(sampleFile, JSON.stringify(exampleDeck(catalog), null, 2)); }
+async function prepareStorage() {
+  await fs.mkdir(DATA, { recursive: true });
+  await fs.mkdir(UPLOADS, { recursive: true });
+  await initLibraryStore(DATA, UPLOAD_PUBLIC_ROOT);
+  try { await fs.access(sampleFile); } catch (e) { if (e.code !== 'ENOENT') throw e; await fs.writeFile(sampleFile, JSON.stringify(exampleDeck(catalog), null, 2)); }
+}
+/** Hosted storage is opened on first use, so a storage problem gives a clear message and is tried again, instead of stopping the site. */
+let preparing;
+const storageReady = () => preparing ||= prepareStorage().catch(e => {
+  preparing = undefined; console.error('Storage is not ready:', e.message);
+  throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE');
+});
+if (!IS_VERCEL) await prepareStorage();
 
 // ---------- storage helpers ----------
 const safeId = id => { if (!/^[\w-]{1,80}$/.test(id)) throw fail(400, 'Invalid deck ID.'); return id; };
@@ -36,7 +45,7 @@ async function saveDeck(input) {
   const old = await fs.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
   if (old && !(JSON.parse(old).schema >= 2)) {
     const backup = path.join(DATA, 'backups', deck.id + '.v1.json');
-    try { await fs.access(backup); } catch { await fs.mkdir(path.dirname(backup), { recursive: true }); await fs.writeFile(backup, old); }
+    try { await fs.access(backup); } catch (e) { if (e.code !== 'ENOENT') throw e; await fs.mkdir(path.dirname(backup), { recursive: true }); await fs.writeFile(backup, old); }
   }
   await writeAtomic(file, JSON.stringify(deck, null, 2));
   return deck;
@@ -209,6 +218,7 @@ async function handle(req, res) {
       if (p.startsWith('/uploads/') || p.startsWith('/exports/')) return json(res, 401, { error: 'Sign in to view this file.' });
       if (!['/login.js', '/auth.css'].includes(p) && !p.startsWith('/assets/')) return json(res, 404, { error: 'File not found.' });
     }
+    if (p.startsWith('/api/') || p.startsWith('/uploads/')) await storageReady();
   } else if (!read && (req.headers['x-frame-token'] !== TOKEN || req.headers.origin && !LOCAL_HOSTS.some(h => req.headers.origin === 'http://' + h))) return json(res, 403, { error: 'Reload the app to renew your local session.' });
 
   if (req.method === 'GET' && Object.hasOwn(GET, p)) return json(res, 200, await GET[p]());

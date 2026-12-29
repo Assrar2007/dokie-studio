@@ -7,7 +7,7 @@ const priv = o => { if (o?.access !== 'private') throw new Error('Blob access mu
 const info = n => { const s = fs.statSync(path.join(root, n)); return { pathname: decodeURIComponent(n), size: s.size, uploadedAt: s.mtime }; };
 module.exports = {
   async put(k, data, o) { priv(o); fs.writeFileSync(f(k), data); return { pathname: k }; },
-  async get(k, o) { priv(o); if (!fs.existsSync(f(k))) return null; return { statusCode: 200, stream: new Response(fs.readFileSync(f(k))).body }; },
+  async get(k, o) { priv(o); if (fs.existsSync(root + '-down')) throw new Error('Service unavailable'); if (!fs.existsSync(f(k))) return null; return { statusCode: 200, stream: new Response(fs.readFileSync(f(k))).body }; },
   async list({ prefix = '', limit = 1000 }) { return { blobs: fs.readdirSync(root).map(info).filter(b => b.pathname.startsWith(prefix)).slice(0, limit) }; },
   async del(k) { fs.rmSync(f(k)); }
 };`;

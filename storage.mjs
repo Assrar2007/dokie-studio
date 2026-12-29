@@ -34,7 +34,8 @@ function assertBlobReady() {
 async function blobBytes(key) {
   assertBlobReady();
   const result = await get(key, { access: 'private', useCache: false });
-  if (!result || result.statusCode !== 200 || !result.stream) throw makeError(`No such file: ${key}`, 'ENOENT');
+  if (!result) throw makeError(`No such file: ${key}`, 'ENOENT');
+  if (result.statusCode !== 200 || !result.stream) throw new Error('Private storage did not respond as expected. Try again.');
   return Buffer.from(await new Response(result.stream).arrayBuffer());
 }
 

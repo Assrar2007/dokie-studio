@@ -7,6 +7,12 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 async function writeJson(file, text) { const tmp = `${file}.${randomUUID()}.tmp`; await fs.writeFile(tmp, text); await fs.rename(tmp, file); }
+/** A missing file is an empty list. A damaged one is set aside. Any other failure is reported, because saving after it would erase the real list. */
+async function readList(file) {
+  let text; try { text = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  try { const v = JSON.parse(text); if (Array.isArray(v)) return v; } catch {}
+  await fs.writeFile(`${file}.${Date.now()}.damaged`, text); return [];
+}
 let queue = Promise.resolve();
 /** Runs metadata changes one at a time so two uploads cannot overwrite each other. */
 export const inOrder = fn => { const run = queue.then(fn, fn); queue = run.catch(() => {}); return run; };
@@ -23,12 +29,7 @@ export async function initLibraryStore(dataDir, publicDir) {
   await fs.mkdir(path.join(publicDir, 'uploads'), { recursive: true });
 
   // Initialize uploads metadata if not exists, and seed with existing uploads
-  let uploads = [];
-  try {
-    uploads = JSON.parse(await fs.readFile(uploadsMetaFile, 'utf8'));
-  } catch {
-    uploads = [];
-  }
+  const uploads = await readList(uploadsMetaFile);
 
   // Scan public/uploads for existing files not yet registered
   try {
@@ -63,13 +64,8 @@ export async function initLibraryStore(dataDir, publicDir) {
   }
 
   // Initialize outputs metadata if not exists
-  let outputs = [];
-  try {
-    outputs = JSON.parse(await fs.readFile(outputsMetaFile, 'utf8'));
-  } catch {
-    outputs = [];
-    await writeJson(outputsMetaFile, JSON.stringify(outputs, null, 2));
-  }
+  const outputs = await readList(outputsMetaFile);
+  if (!outputs.length) await writeJson(outputsMetaFile, '[]');
 }
 
 export async function getLibrary(dataDir, publicDir, exportsDir) {
@@ -207,12 +203,7 @@ export async function addUpload(dataDir, publicDir, { name, data, category }) {
     createdAt: new Date().toISOString()
   };
 
-  let uploads = [];
-  try {
-    uploads = JSON.parse(await fs.readFile(uploadsMetaFile, 'utf8'));
-  } catch {
-    uploads = [];
-  }
+  const uploads = await readList(uploadsMetaFile);
   uploads.unshift(uploadItem);
   await writeJson(uploadsMetaFile, JSON.stringify(uploads, null, 2));
 
@@ -323,12 +314,7 @@ export async function deleteLibraryItem(dataDir, publicDir, { id, type }) {
 
 export async function saveOutput(dataDir, outputItem) {
   const outputsMetaFile = path.join(dataDir, 'library-outputs.json');
-  let outputs = [];
-  try {
-    outputs = JSON.parse(await fs.readFile(outputsMetaFile, 'utf8'));
-  } catch {
-    outputs = [];
-  }
+  const outputs = await readList(outputsMetaFile);
   outputs.unshift(outputItem);
   await writeJson(outputsMetaFile, JSON.stringify(outputs, null, 2));
   return outputItem;

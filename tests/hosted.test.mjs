@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PNG, start, tempDir } from './helpers.mjs';
 const PASS = 'only-for-this-test-run', env = { APP_PASSWORD: PASS, BLOB_READ_WRITE_TOKEN: 'fake' };
@@ -22,4 +22,13 @@ test('hosted: decks, uploads and encrypted keys persist in private storage', asy
   const keys = (await readdir(path.join(dir, 'blob'))).map(decodeURIComponent); assert.ok(keys.includes(`workspace-data/${deck.id}.json`)); assert.ok(keys.includes(`workspace-data/blob-files${img.url}`), 'existing hosted uploads live under this key'); assert.ok(!(await readFile(path.join(dir, 'blob', encodeURIComponent('workspace-data/provider-profiles.json')), 'utf8')).includes('HOSTEDSECRET'));
   await s.stop(); s = await start(dir, { hosted: true, env }); await login(s); assert.equal((await s.ok('/api/decks/' + deck.id)).slides[0].background, img.url); assert.equal((await s.call(img.url)).status, 200); assert.equal((await s.ok('/api/models')).profiles.find(p => p.id === m.id).hasKey, true);
   const x = await s.call('/api/export/pptx', deck); assert.equal(x.headers.get('x-missing-images'), '0'); assert.ok((await x.arrayBuffer()).byteLength > 5000); await s.ok('/api/library/delete', { id: deck.id }); assert.equal((await s.call('/api/decks/' + deck.id)).status, 404);
+});
+
+test('hosted: a project without storage starts and explains what to connect', async t => {
+  const s = await start(await tempDir(t), { hosted: true, env: { APP_PASSWORD: env.APP_PASSWORD, BLOB_READ_WRITE_TOKEN: '' } }); t.after(s.stop); assert.equal((await s.call('/')).status, 200); await login(s);
+  const r = await s.call('/api/bootstrap'); assert.equal(r.status, 503); assert.match((await r.json()).error, /connect a private Blob store/);
+});
+test('hosted: a short storage failure recovers and never empties the library', async t => {
+  const dir = await tempDir(t), down = path.join(dir, 'blob-down'); let s = await start(dir, { hosted: true, env }); t.after(() => s.stop()); await login(s); await s.ok('/api/generate/visual', { prompt: 'Keep me', topic: 'Keep me', title: 'Keep me' }); const before = (await s.ok('/api/library')).outputs.length; await s.stop();
+  await writeFile(down, ''); s = await start(dir, { hosted: true, env }); await login(s); assert.equal((await s.call('/api/library')).status, 503); await rm(down); assert.equal((await s.ok('/api/library')).outputs.length, before);
 });
