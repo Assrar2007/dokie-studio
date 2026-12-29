@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, safeStorage, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,7 +67,34 @@ async function ensureOllama() {
   } catch { ollamaProcess = null; }
 }
 
+const windowRules = { contextIsolation: true, nodeIntegration: false, sandbox: true };
+const sameOrigin = (url, origin) => { try { return new URL(url).origin === origin; } catch { return false; } };
+
+/** The local server runs in this process and uses these two features through it. */
+globalThis.deckStudioDesktop = {
+  // Windows ties the encryption to the signed-in user account.
+  encrypt: text => { if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows could not encrypt the key, so it was not saved.'); return safeStorage.encryptString(text).toString('base64'); },
+  decrypt: value => safeStorage.decryptString(Buffer.from(value, 'base64')),
+  async renderPdf(url) {
+    const page = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: windowRules });
+    try {
+      const origin = new URL(url).origin;
+      page.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      page.webContents.on('will-navigate', (event, next) => { if (!sameOrigin(next, origin)) event.preventDefault(); });
+      await page.loadURL(url);
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const state = await page.webContents.executeJavaScript("document.documentElement.dataset.ready || ''");
+        if (state === 'true') return await page.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: 0, bottom: 0, left: 0, right: 0 } });
+        if (state === 'error') break;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      throw new Error('The PDF pages could not be prepared. Your presentation has not changed.');
+    } finally { page.destroy(); }
+  }
+};
+
 async function startWorkspaceServer() {
+  // Older builds shipped starting data inside the app folder. Copy it once, and never overwrite.
   await migrateFolder(path.join(appRoot, 'data'), dataRoot);
   await migrateFolder(path.join(appRoot, 'public', 'uploads'), path.join(uploadRoot, 'uploads'));
   await fs.promises.mkdir(dataRoot, { recursive: true });
@@ -101,17 +128,13 @@ function createWindow(origin) {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1040,
-    minHeight: 700,
+    minWidth: 720,
+    minHeight: 560,
     show: false,
     title: 'Deck Studio Desktop',
     backgroundColor: '#f5f8fc',
     autoHideMenuBar: true,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
+    webPreferences: windowRules
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -119,8 +142,14 @@ function createWindow(origin) {
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(origin)) event.preventDefault();
+    if (!sameOrigin(url, origin)) event.preventDefault();
   });
+  // Without this, Electron silently refuses to close a page that still has unsaved work.
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    const choice = dialog.showMessageBoxSync(mainWindow, { type: 'question', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0, message: 'Your last changes are still being saved.', detail: 'Stay for a moment to let them finish, or leave now.' });
+    if (choice === 1) event.preventDefault();
+  });
+  session.defaultSession.setPermissionRequestHandler((contents, permission, allow) => allow(['fullscreen', 'clipboard-sanitized-write'].includes(permission) && sameOrigin(contents.getURL(), origin)));
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.loadURL(origin);
@@ -134,9 +163,11 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
-  await ensureOllama();
   const origin = await startWorkspaceServer();
   createWindow(origin);
+  // The studio does not wait for Ollama. Its models appear once it is ready.
+  await ensureOllama();
+  mainWindow?.webContents.executeJavaScript("window.dispatchEvent(new Event('models-ready'))").catch(() => {});
 }).catch(error => {
   dialog.showErrorBox('Deck Studio Desktop could not start', error.message || String(error));
   app.quit();

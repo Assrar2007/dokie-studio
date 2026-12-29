@@ -5,9 +5,10 @@ import blobSdk from './blob-sdk.cjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 export const IS_VERCEL = Boolean(process.env.VERCEL);
-export const DATA_ROOT = process.env.FRAME_DATA_DIR || path.join(root, 'data');
+export const DATA_ROOT = path.resolve(process.env.FRAME_DATA_DIR || path.join(root, 'data'));
 export const PUBLIC_ROOT = path.join(root, 'public');
-export const UPLOAD_PUBLIC_ROOT = process.env.FRAME_UPLOADS_ROOT || (IS_VERCEL ? path.join(DATA_ROOT, 'blob-files') : PUBLIC_ROOT);
+export const UPLOAD_PUBLIC_ROOT = path.resolve(process.env.FRAME_UPLOADS_ROOT || (IS_VERCEL ? path.join(DATA_ROOT, 'blob-files') : PUBLIC_ROOT));
+export const EXPORTS_ROOT = path.resolve(process.env.FRAME_EXPORTS_DIR || path.join(root, 'exports'));
 export const UPLOADS_ROOT = path.join(UPLOAD_PUBLIC_ROOT, 'uploads');
 
 const { get, list, put, del } = blobSdk;
@@ -32,7 +33,7 @@ function assertBlobReady() {
 
 async function blobBytes(key) {
   assertBlobReady();
-  const result = await get(key, { access: 'private' });
+  const result = await get(key, { access: 'private', useCache: false });
   if (!result || result.statusCode !== 200 || !result.stream) throw makeError(`No such file: ${key}`, 'ENOENT');
   return Buffer.from(await new Response(result.stream).arrayBuffer());
 }
@@ -115,7 +116,7 @@ async function stat(file) {
 async function access(file) {
   const key = storageKey(file);
   if (!blobStoreEnabled || !key) return nativeFs.access(file);
-  await blobBytes(key);
+  if (!await exactBlob(key)) throw makeError(`No such file: ${file}`, 'ENOENT');
 }
 
 async function unlink(file) {

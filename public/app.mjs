@@ -1,72 +1,195 @@
-import {THEMES,LAYOUTS,makeSlide,uid,issues,normalizeDeck} from './lib/model.mjs';
-import {mountSlide} from './lib/render.mjs';
-const $=id=>document.getElementById(id),clone=x=>structuredClone(x);
-let deck,index=0,assets=[],token='',tab='content',mode='outline',history=[],future=[],provider={},timer,saveChain=Promise.resolve(),presenting=false,toastTimer;
-const current=()=>deck.slides[index];
-async function api(url,data,blob=false){const r=await fetch(url,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-Frame-Token':token},...(data===undefined?{}:{body:JSON.stringify(data)})});if(!r.ok){const e=await r.json().catch(()=>({error:r.statusText}));throw Error(e.error);}return blob?r.blob():r.json();}
-function toast(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4000);}
-function guard(fn){return async(...args)=>{try{await fn(...args);}catch(e){toast(e.message);}};}
-function queueSave(){clearTimeout(timer);$('saveStatus').textContent='Saving…';timer=setTimeout(()=>saveNow().catch(e=>toast(e.message)),500);}
-function saveNow(){clearTimeout(timer);const snapshot=clone(deck);saveChain=saveChain.catch(()=>{}).then(()=>api('/api/decks',snapshot));return saveChain.then(()=>{$('saveStatus').textContent='Saved on this computer';},e=>{$('saveStatus').textContent='Save failed — export a backup';throw e;});}
-function mutate(fn,inspector=true){history.push(clone(deck));if(history.length>40)history.shift();future=[];fn();queueSave();render(inspector);}
-function openDeck(d){deck=d;index=0;history=[];future=[];localStorage.setItem('deck.lastDeck',d.id);render();$('saveStatus').textContent='Saved on this computer';}
-function field(label,value,onchange,kind='text',options=[]){const wrap=document.createElement('label');wrap.append(document.createTextNode(label));const el=document.createElement(kind==='textarea'?'textarea':kind==='select'?'select':'input');if(kind==='select'){for(const option of options){const o=document.createElement('option');o.value=typeof option==='string'?option:option.value;o.textContent=typeof option==='string'?option:option.label;el.append(o);}}else if(kind!=='textarea')el.type=kind;if(kind==='textarea')el.rows=3;el.value=value??'';el.oninput=()=>onchange(el.value);wrap.append(el);return wrap;}
-function button(label,fn,cls='btn'){const el=document.createElement('button');el.type='button';el.className=cls;el.textContent=label;el.onclick=guard(fn);return el;}
-function inspector(){const root=$('inspectorBody');root.replaceChildren();const s=current();const change=(key,v)=>mutate(()=>s[key]=v,false);
- if(tab==='content'){
-  root.append(field('Section label',s.eyebrow,v=>change('eyebrow',v)),field('Headline',s.title,v=>change('title',v),'textarea'),field('Supporting line',s.subtitle,v=>change('subtitle',v),'textarea'));
-  s.blocks.forEach((b,i)=>{const box=document.createElement('div');box.className='block-editor';const head=document.createElement('div');head.className='block-heading';head.append(document.createTextNode('CONTENT '+String(i+1).padStart(2,'0')),button('×',()=>mutate(()=>s.blocks.splice(i,1)),'icon-btn'));box.append(head,field('Heading',b.title,v=>mutate(()=>b.title=v,false)),field('Detail',b.body,v=>mutate(()=>b.body=v,false),'textarea'));if(s.layout==='quiz')box.append(field('Answer (hidden during playback)',b.answer||'',v=>mutate(()=>b.answer=v,false)));root.append(box);});
-  const max=s.layout==='goals'?17:s.layout==='quiz'?3:['flow','roadmap','split','quote'].includes(s.layout)?5:6;if(s.blocks.length<max)root.append(button('＋ Add content block',()=>mutate(()=>s.blocks.push({title:'New point',body:''})),'btn full'));
-  root.append(field('Takeaway',s.takeaway,v=>change('takeaway',v),'textarea'),field('Sources (one per line)',s.sources.join('\n'),v=>change('sources',v.split('\n').filter(Boolean)),'textarea'));
- }else{
-  root.append(field('Slide layout',s.layout,v=>mutate(()=>s.layout=v),'select',LAYOUTS),field('Deck theme',deck.theme,v=>mutate(()=>deck.theme=v),'select',Object.entries(THEMES).map(([value,t])=>({value,label:t.name}))),field('Playback motion',deck.motion,v=>mutate(()=>deck.motion=v),'select',[{value:'rise',label:'Gentle rise'},{value:'fade',label:'Fade'},{value:'none',label:'None'}]));
-  const hint=document.createElement('p');hint.className='notice';hint.textContent='Motion plays in the app and HTML export. PowerPoint uses slide fades; content stays editable.';root.append(hint);
-  for(const [key,label,min,max,step] of [['overlay','Background darkness',.15,.92,.01],['fontScale','Text size',.75,1.15,.01]]){const f=field(label,s[key],v=>mutate(()=>s[key]=+v,false),'range');Object.assign(f.lastChild,{min,max,step,value:s[key]});root.append(f);}
-  const heading=document.createElement('h3');heading.textContent='Background library';root.append(heading,button('↥ Upload your image',()=>$('backgroundUpload').click(),'btn full'));
-  const grid=document.createElement('div');grid.className='asset-grid';assets.forEach(a=>{const b=document.createElement('button');b.className='asset'+(s.background===a.url?' selected':'');b.title=a.label+' — '+a.credit;const img=document.createElement('img');img.src=a.url;img.alt=a.label;img.loading='lazy';b.append(img);b.onclick=()=>mutate(()=>s.background=a.url);grid.append(b);});root.append(grid);
- }
+// Slide editor. The deck object is the only state that is saved; everything on screen is drawn from it.
+import { THEMES, TYPOGRAPHY, SIZES, SURFACES, LAYOUT_INFO, LAYOUTS, SCHEMA, makeSlide, uid, reviewDeck, normalizeDeck } from './lib/model.mjs';
+import { MOTIFS } from './lib/art.mjs';
+import { mountSlide } from './lib/render.mjs';
+import { $, h, field, select, toast, busy, download } from './lib/dom.mjs';
+import { api, apiBlob, bootstrap, uploadImage, projectFile, importProject } from './lib/api.mjs';
+import { mountModelSettings, describeModel } from './model-settings.mjs';
+
+let deck, index = 0, tab = 'content', assets = [], session, model = null, issues = [];
+let past = [], future = [], groupKey = '', groupTime = 0, dirty = false, timer, chain = Promise.resolve(), started = 0, clock;
+const thumbs = new Map(), slide = () => deck.slides[index], copy = v => structuredClone(v), RECOVERY = id => 'studio.recovery.' + id;
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+const deckStyle = () => ({ theme: deck.theme, typography: deck.typography, accent: deck.accent, size: deck.size });
+
+// ---------- saving ----------
+function status(text, kind = '') { $('saveStatus').textContent = text; $('saveStatus').className = kind; }
+function changed() { dirty = true; status('Saving…'); clearTimeout(timer); timer = setTimeout(() => save().catch(() => {}), 700); }
+function save() {
+  clearTimeout(timer); const snapshot = copy(deck);
+  chain = chain.catch(() => {}).then(() => api('/api/decks', snapshot));
+  return chain.then(() => { if (JSON.stringify(snapshot) === JSON.stringify(deck)) { dirty = false; status(session.hosted ? 'Saved to your private storage' : 'Saved on this computer', 'ok'); } localStorage.removeItem(RECOVERY(snapshot.id)); $('alert').hidden = true; }, e => {
+    let kept = ''; try { localStorage.setItem(RECOVERY(deck.id), JSON.stringify({ at: Date.now(), deck })); kept = ' A recovery copy is kept in this browser.'; } catch {}
+    status('Not saved', 'bad');
+    $('alert').replaceChildren(h('span', {}, `Your last changes are not saved. ${e.message}${kept}`), h('button', { class: 'btn small', onclick: () => save().catch(() => {}) }, 'Try again'), h('button', { class: 'btn small', onclick: guard(async () => download((await projectFile(deck)).blob, name() + '.json')) }, 'Download backup')); $('alert').hidden = false;
+    throw e;
+  });
 }
-function render(withInspector=true){if(!deck)return;$('deckTitle').value=deck.title;$('slideCount').textContent=deck.slides.length+' slides';$('selectedNumber').textContent=String(index+1).padStart(2,'0');$('layoutName').textContent=current().layout;$('notesInput').value=current().notes;mountSlide($('preview'),current(),deck.theme);
- const thumbs=$('thumbnails');thumbs.replaceChildren();deck.slides.forEach((s,i)=>{const b=document.createElement('button');b.className='thumbnail'+(i===index?' active':'');b.title=`Slide ${i+1}: ${s.title}`;b.setAttribute('aria-label',b.title);const num=document.createElement('span');num.className='thumb-number';num.textContent=String(i+1).padStart(2,'0');const image=document.createElement('div');image.className='thumb-preview';const label=document.createElement('span');label.className='thumb-title';label.textContent=s.title;b.append(num,image,label);b.onclick=()=>{index=i;render();};thumbs.append(b);mountSlide(image,s,deck.theme);});
- $('undoBtn').disabled=!history.length;$('redoBtn').disabled=!future.length;$('deleteBtn').disabled=deck.slides.length===1;$('moveUpBtn').disabled=index===0;$('moveDownBtn').disabled=index===deck.slides.length-1;
- const warnings=issues(deck);$('qualityBar').textContent=warnings.length?'⚑ '+warnings.length+' layout suggestions · '+warnings[0]:'✓ Layout check passed · Text fits the designed regions';$('qualityBar').title=warnings.join('\n');if(withInspector)inspector();}
-function undo(redo=false){const from=redo?future:history,to=redo?history:future;if(!from.length)return;to.push(clone(deck));deck=from.pop();index=Math.min(index,deck.slides.length-1);queueSave();render();}
-function setMode(v){mode=v;document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===v));$('aiControls').hidden=v!=='ai';$('newContent').placeholder=v==='ai'?'Optional: paste source material to ground the content…':'# Cover title\nSupporting idea\n---\nNext slide\nPoint: Explanation';}
-async function busy(button,fn){const old=button.textContent;button.disabled=true;button.textContent='Working…';try{return await fn();}finally{button.disabled=false;button.textContent=old;}}
-function fileData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({name:file.name,data:String(r.result).split(',')[1]});r.onerror=()=>reject(Error('Unable to read this file.'));r.readAsDataURL(file);});}
-function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);}
-const filename=()=>deck.title.replace(/[^\w\s-]/g,'').trim().replace(/\s+/g,'-').slice(0,90)||'presentation';
-function showPresentation(){const s=current();$('presentCanvas').className='present-canvas presenting motion-'+deck.motion;mountSlide($('presentCanvas'),s,deck.theme,true);$('presentCount').textContent=`${index+1} / ${deck.slides.length}`;$('presentNotes').textContent=s.notes||'No notes for this slide.';$('answerPanel').hidden=true;$('answerPanel').textContent=s.blocks.filter(b=>b.answer).map((b,i)=>`${i+1}. ${b.answer}`).join('\n');$('revealAnswers').hidden=!s.blocks.some(b=>b.answer);}
-function advance(n){index=Math.max(0,Math.min(deck.slides.length-1,index+n));showPresentation();}
-function exitPresentation(){presenting=false;$('presentation').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});render();}
-document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-selected',x===b?'true':'false');});inspector();});
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
-$('deckTitle').oninput=e=>mutate(()=>deck.title=e.target.value.trim()||'Untitled presentation',false);
-$('notesInput').oninput=e=>mutate(()=>current().notes=e.target.value,false);
-$('undoBtn').onclick=()=>undo();$('redoBtn').onclick=()=>undo(true);
-$('addBtn').onclick=()=>{if(deck.slides.length>=60)return toast('Maximum 60 slides per project.');mutate(()=>{deck.slides.splice(index+1,0,makeSlide({title:'Your next idea',background:current().background,blocks:[{title:'Key point',body:'Add a concise explanation.'}]}));index++;});};
-$('duplicateBtn').onclick=()=>{if(deck.slides.length>=60)return toast('Maximum 60 slides.');mutate(()=>{deck.slides.splice(index+1,0,{...clone(current()),id:uid()});index++;});};
-$('deleteBtn').onclick=()=>{if(deck.slides.length>1)mutate(()=>{deck.slides.splice(index,1);index=Math.min(index,deck.slides.length-1);});};
-for(const [id,dir] of [['moveUpBtn',-1],['moveDownBtn',1]])$(id).onclick=()=>mutate(()=>{const item=deck.slides.splice(index,1)[0];index+=dir;deck.slides.splice(index,0,item);});
-$('newBtn').onclick=()=>{$('newError').textContent='';$('newDialog').showModal();};
-$('sampleBtn').onclick=guard(async()=>{await saveNow();openDeck(await api('/api/generate',{mode:'sample'}));$('newDialog').close();toast('A fresh 18-slide example is ready.');});
-$('newForm').onsubmit=async e=>{e.preventDefault();$('newError').textContent='';try{await busy($('createBtn'),async()=>{await saveNow();const d=await api('/api/generate',{mode,title:$('newTitle').value,content:$('newContent').value,prompt:$('newPrompt').value,count:+$('newCount').value,theme:$('newTheme').value,backgrounds:assets.map(a=>a.url)});openDeck(d);$('newDialog').close();toast('Your presentation is ready.');});}catch(err){$('newError').textContent=err.message;}};
-$('sourceUpload').onchange=guard(async e=>{const f=e.target.files[0];if(!f)return;$('importNotice').hidden=false;$('importNotice').textContent='Reading your source…';const r=await api('/api/import',await fileData(f));$('newContent').value=r.text;$('importNotice').textContent=r.notice;e.target.value='';});
-$('projectUpload').onchange=guard(async e=>{const f=e.target.files[0];if(!f)return;await saveNow();const d=normalizeDeck({...JSON.parse(await f.text()),id:uid()});openDeck(await api('/api/decks',d));$('newDialog').close();e.target.value='';toast('Project imported. Background files must be present in this workspace.');});
-$('backgroundUpload').onchange=guard(async e=>{const f=e.target.files[0];if(!f)return;const r=await api('/api/assets',await fileData(f));assets=r.assets;mutate(()=>current().background=r.url);e.target.value='';});
-$('providerBtn').onclick=()=>{$('providerUrl').value=provider.baseUrl||'http://127.0.0.1:11434/v1';$('providerModel').value=provider.model||'';$('providerMessage').textContent='';$('providerDialog').showModal();};
-async function configure(){const v={baseUrl:$('providerUrl').value,model:$('providerModel').value,apiKey:$('providerKey').value};await api('/api/provider',v);provider={baseUrl:v.baseUrl,model:v.model};$('providerBtn').textContent=v.model?'✧ Writing AI ready':'✧ Writing AI';}
-$('providerForm').onsubmit=async e=>{e.preventDefault();try{await configure();$('providerDialog').close();toast('Provider configured. Use Test connection to verify it.');}catch(err){$('providerMessage').textContent=err.message;}};
-$('testProvider').onclick=async()=>{try{await busy($('testProvider'),async()=>{await configure();await api('/api/provider/test',{});$('providerMessage').textContent='Connection verified.';});}catch(e){$('providerMessage').textContent=e.message;}};
-$('projectsBtn').onclick=guard(async()=>{await saveNow();const b=await api('/api/bootstrap');const list=$('projectList');list.replaceChildren();for(const d of b.decks)list.append(button(`${d.title} · ${d.count} slides`,async()=>{openDeck(await api('/api/decks/'+d.id));$('projectsDialog').close();},'project-row'));$('projectsDialog').showModal();});
-$('refineBtn').onclick=()=>{$('refineError').textContent='';$('refineDialog').showModal();};
-$('refineForm').onsubmit=async e=>{e.preventDefault();try{await busy($('refineSubmit'),async()=>{const id=current().id;const updated=await api('/api/refine',{slide:current(),instruction:$('refinePrompt').value});mutate(()=>{const i=deck.slides.findIndex(s=>s.id===id);if(i>=0)deck.slides[i]=updated;});$('refineDialog').close();});}catch(err){$('refineError').textContent=err.message;}};
-$('exportBtn').onclick=()=>{$('exportMenu').hidden=!$('exportMenu').hidden;};
-document.addEventListener('click',e=>{if(!e.target.closest('#exportMenu')&&!e.target.closest('#exportBtn'))$('exportMenu').hidden=true;});
-document.querySelectorAll('[data-export]').forEach(b=>b.onclick=guard(async()=>{const type=b.dataset.export;$('exportMenu').hidden=true;await saveNow();if(type==='pdf'){window.open('/print.html?id='+encodeURIComponent(deck.id),'_blank');return;}if(type==='json'){download(new Blob([JSON.stringify(deck,null,2)],{type:'application/json'}),filename()+'.json');toast('Project saved. Keep the app’s assets and uploads folders with this backup.');return;}toast('Preparing your '+type.toUpperCase()+' export…');download(await api('/api/export/'+type,deck,true),filename()+'.'+type);toast('Export ready.');}));
-$('presentBtn').onclick=()=>{presenting=true;$('presentation').hidden=false;showPresentation();};$('exitPresent').onclick=exitPresentation;$('presentPrev').onclick=()=>advance(-1);$('presentNext').onclick=()=>advance(1);$('toggleNotes').onclick=()=>$('presentNotes').hidden=!$('presentNotes').hidden;$('revealAnswers').onclick=()=>$('answerPanel').hidden=!$('answerPanel').hidden;$('fullscreenBtn').onclick=guard(()=>$('presentation').requestFullscreen());
-document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select')||document.querySelector('dialog[open]'))return;if(presenting){if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();advance(1);}if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();advance(-1);}if(e.key==='Escape')exitPresentation();}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey);}});
-new ResizeObserver(()=>{if(deck)mountSlide($('preview'),current(),deck.theme);}).observe($('preview'));addEventListener('resize',()=>{if(presenting)showPresentation();});
-addEventListener('beforeunload',e=>{if($('saveStatus').textContent==='Saving…'){e.preventDefault();e.returnValue='';}});
-try{const b=await api('/api/bootstrap');token=b.token;assets=b.assets;provider=b.provider;const last=localStorage.getItem('deck.lastDeck')||localStorage.getItem('frame.lastDeck');openDeck(await api('/api/decks/'+(b.decks.some(d=>d.id===last)?last:'sustainability-example')));$('providerBtn').textContent=provider.model?'✧ Writing AI ready':'✧ Writing AI';}catch(e){$('saveStatus').textContent='Could not open workspace';toast(e.message);}
+/** Applies a change with undo. Typing in one field is a single undo step. */
+function edit(fn, { key = '', panel = true } = {}) {
+  const now = Date.now(); if (!key || key !== groupKey || now - groupTime > 1200) { past.push({ deck: copy(deck), index }); if (past.length > 80) past.shift(); }
+  groupKey = key; groupTime = now; future = []; fn(); changed(); draw(panel);
+}
+function travel(from, to) { if (!from.length) return; to.push({ deck: copy(deck), index }); const s = from.pop(); deck = s.deck; index = Math.min(s.index, deck.slides.length - 1); groupKey = ''; changed(); draw(); }
+function openDeck(d) {
+  deck = d; index = 0; past = []; future = []; thumbs.clear(); $('thumbnails').replaceChildren(); dirty = false;
+  history.replaceState(null, '', '/editor.html?id=' + encodeURIComponent(d.id)); localStorage.setItem('deck.lastDeck', d.id); status('Saved', 'ok'); draw();
+  let kept = null; try { kept = JSON.parse(localStorage.getItem(RECOVERY(d.id))); } catch {}
+  if (kept?.deck) { $('alert').replaceChildren(h('span', {}, `Unsaved changes from ${new Date(kept.at).toLocaleString()} were found.`), h('button', { class: 'btn small', onclick: () => { $('alert').hidden = true; edit(() => { deck = normalizeDeck(kept.deck); index = 0; }); } }, 'Restore them'), h('button', { class: 'btn small', onclick: () => { localStorage.removeItem(RECOVERY(d.id)); $('alert').hidden = true; } }, 'Discard')); $('alert').hidden = false; }
+}
+
+// ---------- drawing ----------
+function draw(panel = true) {
+  document.title = `${deck.title} · Dokie Studio`; if (document.activeElement !== $('deckTitle')) $('deckTitle').value = deck.title; if (document.activeElement !== $('notesInput')) $('notesInput').value = slide().notes;
+  $('slideCount').textContent = `${deck.slides.length} slide${deck.slides.length === 1 ? '' : 's'}`; $('position').textContent = `Slide ${index + 1} · ${LAYOUT_INFO[slide().layout].name}`;
+  $('undoBtn').disabled = !past.length; $('redoBtn').disabled = !future.length; $('deleteBtn').disabled = deck.slides.length === 1; $('upBtn').disabled = !index; $('downBtn').disabled = index === deck.slides.length - 1;
+  drawPreview(); drawThumbs(); drawChecks(); if (panel || tab === 'check') drawInspector();
+}
+function drawPreview() { const w = $('previewWrap'), size = SIZES[deck.size]; $('preview').style.width = Math.max(200, Math.min(w.clientWidth, w.clientHeight * size.w / size.h)) + 'px'; mountSlide($('preview'), slide(), deck); }
+function drawThumbs() {
+  const root = $('thumbnails'), style = JSON.stringify(deckStyle()), keep = new Set(deck.slides.map(s => s.id));
+  for (const [id, t] of thumbs) if (!keep.has(id)) { t.el.remove(); thumbs.delete(id); }
+  deck.slides.forEach((s, i) => {
+    let t = thumbs.get(s.id);
+    if (!t) { t = { el: h('button', { class: 'thumb', draggable: true, 'data-id': s.id }), num: h('span'), pic: h('div', { class: 'thumb-pic' }) }; t.el.append(t.num, t.pic); thumbs.set(s.id, t);
+      t.el.onclick = () => go(deck.slides.findIndex(x => x.id === s.id));
+      t.el.ondragstart = e => { e.dataTransfer.setData('text/slide', s.id); e.dataTransfer.effectAllowed = 'move'; };
+      t.el.ondragover = e => { e.preventDefault(); const r = t.el.getBoundingClientRect(); t.el.dataset.drop = e.clientY > r.top + r.height / 2 ? 'after' : 'before'; };
+      t.el.ondragleave = () => delete t.el.dataset.drop;
+      t.el.ondrop = e => { e.preventDefault(); const after = t.el.dataset.drop === 'after', from = deck.slides.findIndex(x => x.id === e.dataTransfer.getData('text/slide')); delete t.el.dataset.drop; let to = deck.slides.findIndex(x => x.id === s.id) + (after ? 1 : 0); if (from < 0) return; if (from < to) to--; if (from !== to) move(from, to); }; }
+    if (root.children[i] !== t.el) root.insertBefore(t.el, root.children[i] || null);
+    t.num.textContent = i + 1; t.el.classList.toggle('current', i === index); t.el.setAttribute('aria-current', i === index ? 'true' : 'false'); t.el.setAttribute('aria-label', `Slide ${i + 1}: ${s.title}`);
+    const key = style + JSON.stringify(s); if (t.key !== key) { t.key = key; mountSlide(t.pic, s, deck); }
+  });
+}
+const lost = new Set();
+document.addEventListener('slide-image-missing', e => { if (lost.has(e.detail)) return; lost.add(e.detail); if (deck) { drawChecks(); if (tab === 'check') drawInspector(); } });
+function drawChecks() {
+  const known = deck.slides.flatMap((s, i) => (s.flags || []).map(message => ({ slide: i, level: 'warning', message, type: 'generated', fix: 'Check this slide against your sources.', flag: message })));
+  const absent = deck.slides.flatMap((s, i) => s.background && lost.has(s.background) ? [{ slide: i, level: 'error', type: 'image', message: 'The image could not be loaded.', fix: 'Choose another in Design.' }] : []);
+  issues = [...known, ...absent, ...reviewDeck(deck)].sort((a, b) => ['error', 'warning', 'info'].indexOf(a.level) - ['error', 'warning', 'info'].indexOf(b.level));
+  const serious = issues.filter(x => x.level !== 'info'), here = issues.filter(x => x.slide === index && x.level !== 'info');
+  $('checkCount').textContent = serious.length || ''; $('checkLine').className = 'check-line' + (here.length ? ' has' : '');
+  $('checkLine').textContent = here.length ? `${here[0].message} ${here[0].fix || ''}` : serious.length ? `This slide is ready. ${serious.length} to review on other slides.` : 'All slides pass the layout check.';
+  const flagged = new Set(serious.map(x => x.slide)); deck.slides.forEach((s, i) => thumbs.get(s.id)?.el.classList.toggle('flag', flagged.has(i)));
+}
+const go = i => { if (i < 0 || i >= deck.slides.length) return; index = i; groupKey = ''; draw(); thumbs.get(slide().id).el.scrollIntoView({ block: 'nearest' }); };
+const move = (from, to) => edit(() => { const [s] = deck.slides.splice(from, 1); deck.slides.splice(to, 0, s); index = to; });
+
+// ---------- inspector ----------
+const line = (obj, key, props = {}) => h(props.rows ? 'textarea' : 'input', { value: obj[key] || '', 'data-field': props.path || key, ...props, oninput: e => edit(() => { obj[key] = e.target.value; }, { key: slide().id + (props.path || key), panel: false }) });
+function contentPanel() {
+  const s = slide(), info = LAYOUT_INFO[s.layout], refs = deck.references;
+  const fields = { timeline: ['label', 'Date'], roadmap: ['label', 'Period'], casestudy: ['label', 'Label'], metrics: ['value', 'Figure'], chart: ['value', 'Figure'], quiz: ['answer', 'Answer (shown on request)'] }[s.layout];
+  return [field('Title', line(s, 'title', { rows: 2, maxLength: 180 })), field('Supporting line', line(s, 'subtitle', { rows: 2, maxLength: 500 })), field('Small heading', line(s, 'eyebrow', { maxLength: 80 })),
+    info.max > 0 && h('h3', {}, 'Items'), ...(info.max > 0 || s.blocks.length ? s.blocks : []).map((b, i) => h('fieldset', { class: 'item' + (i >= info.max ? ' unseen' : '') }, h('legend', {}, `Item ${i + 1}${i >= info.max ? ' (not shown in this layout)' : ''}`),
+      h('div', { class: 'item-tools' }, h('button', { class: 'icon', type: 'button', disabled: !i, 'aria-label': `Move item ${i + 1} up`, onclick: () => edit(() => s.blocks.splice(i - 1, 0, ...s.blocks.splice(i, 1))) }, '↑'), h('button', { class: 'icon', type: 'button', disabled: i === s.blocks.length - 1, 'aria-label': `Move item ${i + 1} down`, onclick: () => edit(() => s.blocks.splice(i + 1, 0, ...s.blocks.splice(i, 1))) }, '↓'), h('button', { class: 'icon', type: 'button', 'aria-label': `Remove item ${i + 1}`, onclick: () => edit(() => s.blocks.splice(i, 1)) }, '×')),
+      fields && field(fields[1], line(b, fields[0], { path: `blocks.${i}.${fields[0]}`, maxLength: 160 })), field(s.layout === 'quote' ? 'Speaker' : 'Heading', line(b, 'title', { path: `blocks.${i}.title`, maxLength: 140 })), s.layout !== 'goals' && s.layout !== 'chart' && field(s.layout === 'comparison' ? 'Points, one per line' : s.layout === 'quote' ? 'Quotation' : 'Text', line(b, 'body', { path: `blocks.${i}.body`, rows: 3, maxLength: 700 })),
+      refs.length ? field('Reference', select([['', 'None'], ...refs.map(r => [r.id, r.title.slice(0, 60)])], b.ref || '', v => edit(() => { if (v) { b.ref = v; const r = refs.find(x => x.id === v); if (!s.sources.some(x => x.startsWith(r.title))) s.sources.push(r.title); } else delete b.ref; }))) : null)),
+    info.max > 0 && s.blocks.length < info.max && h('button', { class: 'btn full', type: 'button', onclick: () => edit(() => s.blocks.push({ title: 'New point', body: '' })) }, 'Add item'),
+    field('Key message at the bottom', line(s, 'takeaway', { rows: 2, maxLength: 260 })), field('Sources shown on this slide', h('textarea', { rows: 2, value: s.sources.join('\n'), placeholder: 'One per line', oninput: e => edit(() => { s.sources = e.target.value.split('\n').filter(x => x.trim()); }, { key: s.id + 'src', panel: false }) }))];
+}
+function designPanel() {
+  const s = slide(), grid = h('div', { class: 'layout-grid' }), art = !s.background && ['hero', 'closing', 'editorial', 'feature', 'casestudy', 'quote'].includes(s.layout);
+  requestAnimationFrame(() => { for (const l of LAYOUTS) { const pic = h('div', { class: 'layout-pic' }), b = h('button', { type: 'button', class: s.layout === l ? 'on' : '', 'aria-pressed': String(s.layout === l), title: LAYOUT_INFO[l].use, onclick: () => edit(() => { s.layout = l; }) }, pic, h('span', {}, LAYOUT_INFO[l].name)); grid.append(b); mountSlide(pic, s.blocks.length || !LAYOUT_INFO[l].min ? { ...s, layout: l } : { ...s, layout: l, blocks: Array.from({ length: LAYOUT_INFO[l].min }, (_, i) => ({ title: `Point ${i + 1}`, body: '', value: String(3 - i) })) }, deck); } });
+  const images = h('div', { class: 'asset-grid' }, assets.map(a => h('button', { type: 'button', class: s.background === a.url ? 'on' : '', title: `${a.label}. ${a.credit}`, 'aria-label': a.label, onclick: () => edit(() => { s.background = a.url; s.alt = a.category === 'Uploads' ? '' : a.label; }) }, h('img', { src: a.url, alt: '', loading: 'lazy' }))));
+  return [h('h3', {}, 'Layout'), grid, h('h3', {}, 'Background'), h('div', { class: 'segments' }, Object.entries(SURFACES).map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(s.surface === k), disabled: k === 'photo' && !s.background, title: k === 'photo' && !s.background ? 'Choose an image first' : n, onclick: () => edit(() => { s.surface = k; }) }, n))),
+    s.surface === 'photo' && field(`Background darkness ${Math.round(s.overlay * 100)}%`, h('input', { type: 'range', min: .15, max: .92, step: .01, value: s.overlay, oninput: e => { edit(() => { s.overlay = +e.target.value; }, { key: s.id + 'overlay', panel: false }); } })),
+    field('Text size', h('input', { type: 'range', min: .75, max: 1.25, step: .05, value: s.fontScale, oninput: e => edit(() => { s.fontScale = +e.target.value; }, { key: s.id + 'scale', panel: false }) })),
+    art && field('Artwork', select([['auto', 'Suited to the layout'], ...Object.entries(MOTIFS)], s.art, v => edit(() => { s.art = v; }))),
+    h('h3', {}, 'Image'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => $('imageUpload').click() }, s.background ? 'Replace image' : 'Upload image'), s.background && h('button', { type: 'button', class: 'btn', onclick: () => edit(() => { s.background = ''; s.alt = ''; if (s.surface === 'photo') s.surface = 'ink'; }) }, 'Remove image')),
+    s.background && field('Image description', line(s, 'alt', { maxLength: 300, placeholder: 'What a person who cannot see it should know' })), s.background && s.surface !== 'photo' && !['hero', 'closing', 'editorial', 'feature', 'casestudy', 'quote'].includes(s.layout) && h('p', { class: 'form-note' }, 'This layout shows the image only when Background is set to “Full-slide image”.'), h('details', {}, h('summary', {}, 'Choose from the library'), images)];
+}
+function deckPanel() {
+  const accent = h('input', { type: 'color', value: (deck.accent || THEMES[deck.theme].accent).toLowerCase(), oninput: e => edit(() => { deck.accent = e.target.value.toUpperCase(); }, { key: 'accent', panel: false }) });
+  return [h('h3', {}, 'Theme'), h('div', { class: 'theme-grid' }, Object.entries(THEMES).map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(deck.theme === k), onclick: () => edit(() => { deck.theme = k; deck.accent = ''; }) }, h('span', { class: 'chips', style: `background:linear-gradient(90deg,${t.panel} 40%,${t.accent} 40% 65%,${t.secondary} 65% 80%,${t.paper} 80%)` }), t.name))),
+    h('div', { class: 'row' }, field('Accent colour', accent), deck.accent && h('button', { type: 'button', class: 'btn small', onclick: () => edit(() => { deck.accent = ''; }) }, 'Use theme colour')),
+    field('Typography', select([['', 'Theme default'], ...Object.entries(TYPOGRAPHY).map(([k, t]) => [k, t.name])], deck.typography, v => edit(() => { deck.typography = v; }))), field('Slide size', select(Object.entries(SIZES).map(([k, s]) => [k, s.name]), deck.size, v => edit(() => { deck.size = v; }))), field('Motion when presenting', select([['rise', 'Gentle rise'], ['fade', 'Fade'], ['none', 'None']], deck.motion, v => edit(() => { deck.motion = v; })), 'PowerPoint files use a fade between slides.'),
+    h('h3', {}, 'References'), !deck.references.length && h('p', { class: 'muted' }, 'Add references here, then attach them to items in Content.'), ...deck.references.map((r, i) => h('fieldset', { class: 'item' }, h('legend', {}, r.id), h('div', { class: 'item-tools' }, h('button', { type: 'button', class: 'icon', 'aria-label': `Remove ${r.title}`, onclick: () => edit(() => { deck.references.splice(i, 1); for (const s of deck.slides) for (const b of s.blocks) if (b.ref === r.id) delete b.ref; }) }, '×')), field('Title', line(r, 'title', { path: 'ref' + i, maxLength: 300 })), field('Link', line(r, 'url', { path: 'url' + i, type: 'url', maxLength: 600 })))),
+    h('button', { type: 'button', class: 'btn full', onclick: () => edit(() => { let n = 1; while (deck.references.some(r => r.id === 'S' + n)) n++; deck.references.push({ id: 'S' + n, title: 'New reference', url: '', kind: '' }); }) }, 'Add reference')];
+}
+function checkPanel() {
+  if (!issues.length) return [h('p', { class: 'muted' }, 'Nothing to fix. Text fits, contrast is readable, and slides with statistics name a source.')];
+  return [h('p', { class: 'muted' }, 'These checks look at fit, contrast, balance and sources. They do not judge whether a statement is true.'), h('ul', { class: 'issues' }, issues.map(x => h('li', { class: x.level }, h('button', { type: 'button', onclick: () => go(x.slide) }, h('strong', {}, `Slide ${x.slide + 1}`), h('span', {}, x.message), x.fix && h('small', {}, x.fix)), x.flag && h('button', { type: 'button', class: 'btn small', onclick: () => edit(() => { const s = deck.slides[x.slide]; s.flags = s.flags.filter(f => f !== x.flag); }) }, 'Checked'))))];
+}
+function drawInspector() {
+  document.querySelectorAll('[data-tab]').forEach(b => { b.setAttribute('aria-selected', String(b.dataset.tab === tab)); b.tabIndex = b.dataset.tab === tab ? 0 : -1; });
+  const root = $('inspector'), top = root.scrollTop, open = [...root.querySelectorAll('details')].some(d => d.open), focus = document.activeElement?.dataset?.field; root.replaceChildren(...{ content: contentPanel, design: designPanel, deck: deckPanel, check: checkPanel }[tab]().filter(Boolean)); root.scrollTop = top; if (open) root.querySelectorAll('details').forEach(d => { d.open = true; }); if (focus) root.querySelector(`[data-field="${focus}"]`)?.focus();
+}
+const showTab = t => { tab = t; $('inspector').scrollTop = 0; drawInspector(); };
+
+// ---------- editing on the slide ----------
+$('preview').onclick = e => { const n = e.target.closest('[data-edit]'); if (!n || n.isContentEditable || n.querySelector('[contenteditable]')) return; if (tab !== 'content') showTab('content'); const f = $('inspector').querySelector(`[data-field="${n.dataset.edit}"]`); f?.scrollIntoView({ block: 'center' }); f?.focus(); };
+$('preview').ondblclick = e => {
+  const n = e.target.closest('[data-edit]'); if (!n) return; const span = n.firstElementChild, path = n.dataset.edit.split('.'), before = span.textContent; span.contentEditable = 'plaintext-only'; n.classList.add('editing'); span.focus(); getSelection().selectAllChildren(span);
+  const finish = keep => { span.onblur = null; const v = span.innerText.replace(/\n$/, ''); if (keep && v !== before) edit(() => { const s = slide(), o = path.length === 3 ? s.blocks[+path[1]] : s; o[path.at(-1)] = v || (path[0] === 'title' ? before : ''); }); else drawPreview(); };
+  span.onblur = () => finish(true); span.onkeydown = k => { k.stopPropagation(); if (k.key === 'Escape') finish(false); if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); finish(true); } };
+};
+
+// ---------- commands ----------
+const name = () => deck.title.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 80) || 'presentation';
+const full = () => { if (deck.slides.length < 60) return false; toast('A deck can have up to 60 slides.'); return true; };
+const duplicate = () => full() || edit(() => { deck.slides.splice(index + 1, 0, { ...copy(slide()), id: uid() }); index++; });
+const removeSlide = () => { if (deck.slides.length > 1) { edit(() => { deck.slides.splice(index, 1); index = Math.min(index, deck.slides.length - 1); }); toast('Slide deleted. Press Ctrl+Z to bring it back.'); } };
+$('addBtn').onclick = () => full() || (edit(() => { deck.slides.splice(index + 1, 0, makeSlide({ title: 'Your next idea', layout: slide().layout === 'cards' ? 'split' : 'cards', blocks: [{ title: 'First point', body: 'Explain it in one sentence.' }, { title: 'Second point', body: 'Explain it in one sentence.' }, { title: 'Third point', body: 'Explain it in one sentence.' }] })); index++; }), go(index));
+$('duplicateBtn').onclick = duplicate; $('deleteBtn').onclick = removeSlide; $('undoBtn').onclick = () => travel(past, future); $('redoBtn').onclick = () => travel(future, past); $('upBtn').onclick = () => move(index, index - 1); $('downBtn').onclick = () => move(index, index + 1);
+$('deckTitle').oninput = e => edit(() => { deck.title = e.target.value.trim() || 'Untitled presentation'; }, { key: 'deck-title', panel: false }); $('notesInput').oninput = e => edit(() => { slide().notes = e.target.value; }, { key: slide().id + 'notes', panel: false });
+document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => showTab(b.dataset.tab); b.onkeydown = e => { const list = [...document.querySelectorAll('[data-tab]')], i = list.indexOf(b) + (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0); if (list[i] && list[i] !== b) { showTab(list[i].dataset.tab); list[i].focus(); } }; });
+$('checkLine').onclick = () => showTab('check');
+$('imageUpload').onchange = guard(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const id = slide().id; toast('Uploading image…'); const r = await uploadImage(f); assets = r.assets; edit(() => { const s = deck.slides.find(x => x.id === id); if (s) { s.background = r.url; s.alt = ''; } }); toast('Image added. Describe it for people who cannot see it.'); });
+const menu = open => { $('exportMenu').hidden = !open; $('exportBtn').setAttribute('aria-expanded', String(open)); if (open) $('exportMenu').querySelector('button').focus(); };
+$('exportBtn').onclick = e => { e.stopPropagation(); menu($('exportMenu').hidden); }; document.addEventListener('click', e => { if (!e.target.closest('#exportMenu')) menu(false); });
+$('exportMenu').onkeydown = e => { const list = [...$('exportMenu').children], i = list.indexOf(document.activeElement); if (e.key === 'ArrowDown') list[(i + 1) % list.length].focus(); if (e.key === 'ArrowUp') list[(i + list.length - 1) % list.length].focus(); if (e.key === 'Escape') { menu(false); $('exportBtn').focus(); } };
+document.querySelectorAll('[data-export]').forEach(b => { b.onclick = guard(async () => {
+  const kind = b.dataset.export; menu(false);
+  if (kind === 'pdf' && !session.capabilities.pdf) { const w = window.open('', '_blank'); try { await save(); } catch (e) { w?.close(); throw e; } const url = '/print.html?id=' + encodeURIComponent(deck.id); if (w) w.location = url; else location.href = url; return; }
+  await busy($('exportBtn'), 'Exporting…', async () => {
+    if (kind === 'json') { const { blob, missing } = await projectFile(deck); download(blob, name() + '.json'); return toast(missing ? `Project saved, but ${missing} image could not be read.` : 'Project file saved, including your images.'); }
+    const { blob, missing } = await apiBlob('/api/export/' + kind, deck); download(blob, `${name()}.${kind}`); const bad = issues.filter(x => x.level === 'error').length;
+    toast(missing ? `Exported, but ${missing} image is missing.` : bad ? `Exported. ${bad} layout problem${bad === 1 ? '' : 's'} still need attention in Check.` : 'Export ready.');
+  });
+}); });
+$('openBtn').onclick = guard(async () => { if (dirty) await save(); const b = await bootstrap(); $('deckList').replaceChildren(...b.decks.map(d => h('button', { class: 'deck-row' + (d.id === deck.id ? ' on' : ''), type: 'button', onclick: guard(async () => { openDeck(await api('/api/decks/' + encodeURIComponent(d.id))); $('openDialog').close(); }) }, h('strong', {}, d.title), h('span', {}, `${d.count} slides · ${new Date(d.updatedAt).toLocaleDateString()}`)))); $('openDialog').showModal(); });
+$('openClose').onclick = () => $('openDialog').close(); $('projectUpload').onchange = guard(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const d = await importProject(f); $('openDialog').close(); openDeck(d); toast('Project imported as a new presentation.'); });
+
+// ---------- model and rewriting ----------
+const settings = mountModelSettings($('modelRoot'), s => setModel(s.active)); const setModel = m => { model = m; $('modelBtn').textContent = m ? m.name : 'Connect a model'; $('modelBtn').title = describeModel(m); };
+$('modelBtn').onclick = () => { $('modelDialog').showModal(); settings.refresh(); }; $('modelClose').onclick = () => $('modelDialog').close();
+let running = null;
+$('refineIdeas').replaceChildren(...['Use fewer words', 'Turn this into a process', 'Make the title state the point', 'Write fuller speaker notes'].map(t => h('button', { type: 'button', class: 'btn small', onclick: () => { $('refinePrompt').value = t; $('refinePrompt').focus(); } }, t)));
+$('refineBtn').onclick = () => { if (!model) { $('modelDialog').showModal(); settings.refresh(); return; } $('refineNote').className = 'form-note'; $('refineNote').textContent = model.local ? 'Runs on this computer.' : 'The text of the selected slides is sent to your remote provider.'; $('refineDialog').showModal(); $('refinePrompt').focus(); };
+$('refineCancel').onclick = () => { if (running) running.abort(); else $('refineDialog').close(); }; $('refineDialog').oncancel = e => { if (running) { e.preventDefault(); running.abort(); } };
+$('refineForm').onsubmit = async e => {
+  e.preventDefault(); const all = new FormData(e.target).get('scope') === 'deck' || $('refineForm').querySelector('[name=scope]:checked').value === 'deck', targets = (all ? deck.slides : [slide()]).map(s => s.id), results = new Map(); running = new AbortController(); let problem = '';
+  $('refineSubmit').disabled = true; $('refineNote').className = 'form-note';
+  try { for (const [k, id] of targets.entries()) { $('refineNote').textContent = targets.length > 1 ? `Rewriting slide ${k + 1} of ${targets.length}…` : 'Rewriting…'; const s = deck.slides.find(x => x.id === id); if (!s) continue; const r = await api('/api/refine', { slide: s, instruction: $('refinePrompt').value, deck: { title: deck.title } }, running.signal); results.set(id, r.slide); } }
+  catch (x) { problem = x.name === 'AbortError' ? 'Stopped.' : x.message; }
+  running = null; $('refineSubmit').disabled = false;
+  // Finished slides are applied together, so one undo restores everything.
+  if (results.size) { edit(() => { deck.slides = deck.slides.map(s => results.get(s.id) || s); }); }
+  if (problem) { $('refineNote').className = 'form-note error'; $('refineNote').textContent = `${problem} ${results.size ? `${results.size} slide${results.size === 1 ? ' was' : 's were'} updated.` : 'Nothing was changed.'}`; } else { $('refineDialog').close(); $('refinePrompt').value = ''; toast(`${results.size} slide${results.size === 1 ? '' : 's'} rewritten. Press Ctrl+Z to undo.`); }
+};
+
+// ---------- presenting ----------
+function showSlide() { const s = slide(), notes = !$('presentNotes').hidden; $('presentCanvas').className = 'motion-' + deck.motion; const box = { w: innerWidth - (notes ? 380 : 0), h: innerHeight - 56 }; $('presentCanvas').style.cssText = `width:${box.w}px;height:${box.h}px`; mountSlide($('presentCanvas'), s, deck, box); $('presentCanvas').style.aspectRatio = 'auto'; $('presentCount').textContent = `${index + 1} / ${deck.slides.length}`; $('presentNotes').textContent = s.notes || 'No notes for this slide.'; const a = s.blocks.filter(b => b.answer); $('answersBtn').hidden = !a.length; $('presentAnswers').textContent = a.map((b, i) => `${i + 1}. ${b.answer}`).join('\n'); $('presentAnswers').hidden = true; }
+const presenting = () => !$('presentation').hidden, step = n => { const next = Math.max(0, Math.min(deck.slides.length - 1, index + n)); if (next !== index) { index = next; showSlide(); } };
+function present() { $('presentation').hidden = false; started = Date.now(); clearInterval(clock); const tick = () => { const s = Math.floor((Date.now() - started) / 1000); $('presentTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }; tick(); clock = setInterval(tick, 1000); showSlide(); $('presentNext').focus(); $('presentation').requestFullscreen?.().catch(() => {}); }
+function exit() { $('presentation').hidden = true; clearInterval(clock); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); draw(); $('presentBtn').focus(); }
+$('presentBtn').onclick = present; $('exitBtn').onclick = exit; $('presentPrev').onclick = () => step(-1); $('presentNext').onclick = () => step(1); $('notesBtn').onclick = () => { $('presentNotes').hidden = !$('presentNotes').hidden; showSlide(); }; $('answersBtn').onclick = () => { $('presentAnswers').hidden = !$('presentAnswers').hidden; }; $('fullBtn').onclick = guard(() => document.fullscreenElement ? document.exitFullscreen() : $('presentation').requestFullscreen()); document.addEventListener('fullscreenchange', () => presenting() && showSlide());
+
+document.addEventListener('keydown', e => {
+  if (!deck || document.querySelector('dialog[open]')) return; const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), typing = e.target.closest?.('input,textarea,select,[contenteditable]');
+  if (presenting()) { if (e.target.closest('button') && [' ', 'enter'].includes(key)) return; if (['arrowright', 'arrowdown', 'pagedown', ' '].includes(key)) { e.preventDefault(); step(1); } if (['arrowleft', 'arrowup', 'pageup', 'backspace'].includes(key)) { e.preventDefault(); step(-1); } if (key === 'home') step(-99); if (key === 'end') step(99); if (key === 'n') $('notesBtn').click(); if (key === 'escape') exit(); return; }
+  if (mod && key === 's') { e.preventDefault(); save().then(() => toast('Saved.'), () => {}); return; } if (e.key === 'F5') { e.preventDefault(); present(); return; }
+  if (mod && (key === 'z' || key === 'y')) { e.preventDefault(); if (key === 'y' || e.shiftKey) travel(future, past); else travel(past, future); return; }
+  if (typing) return; if (mod && key === 'd') { e.preventDefault(); duplicate(); } if (e.altKey && key === 'arrowup' && index) { e.preventDefault(); move(index, index - 1); } else if (e.altKey && key === 'arrowdown' && index < deck.slides.length - 1) { e.preventDefault(); move(index, index + 1); } else if (!e.altKey && !mod && !e.target.closest('[role=tablist],[role=menu]')) { if (['arrowdown', 'pagedown'].includes(key)) { e.preventDefault(); go(index + 1); } if (['arrowup', 'pageup'].includes(key)) { e.preventDefault(); go(index - 1); } if (key === 'delete') removeSlide(); }
+});
+new ResizeObserver(() => deck && drawPreview()).observe($('previewWrap')); let resizing; addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (!deck) return; if (presenting()) showSlide(); for (const t of thumbs.values()) t.key = ''; drawThumbs(); }, 120); });
+addEventListener('beforeunload', e => { if (dirty) { save().catch(() => {}); e.preventDefault(); e.returnValue = ''; } });
+
+try {
+  session = await bootstrap(); assets = session.assets; setModel(session.model); $('pdfHint').textContent = session.capabilities.pdf ? 'Fixed pages for sharing or printing' : 'Opens a print view to save as PDF';
+  const wanted = new URLSearchParams(location.search).get('id') || localStorage.getItem('deck.lastDeck'), found = session.decks.find(d => d.id === wanted) || (new URLSearchParams(location.search).get('id') ? null : session.decks.find(d => d.id === 'sustainability-example') || session.decks[0]);
+  if (!found) throw new Error('That presentation was not found. It may have been deleted.');
+  openDeck(await api('/api/decks/' + encodeURIComponent(found.id)));
+} catch (e) { status('Could not open', 'bad'); $('alert').replaceChildren(h('span', {}, e.message), h('a', { class: 'btn small', href: '/?view=library' }, 'Go to library')); $('alert').hidden = false; }
