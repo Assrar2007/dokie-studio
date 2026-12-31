@@ -7,3 +7,8 @@ input{width:100%;height:48px;padding:0 14px;border:1px solid #d0d9e7;border-radi
 button{display:flex;align-items:center;justify-content:space-between;width:100%;height:48px;margin-top:16px;padding:0 16px;border:0;border-radius:12px;background:#2677ed;color:#fff;font:inherit;font-weight:750;cursor:pointer}button:hover{background:#1766d7}button:disabled{opacity:.65;cursor:wait}
 .message{min-height:22px;margin:12px 0 0;color:#b42318;font-size:13px}.footnote{margin:24px 0 0;padding-top:18px;border-top:1px solid #edf0f5;color:#8a94a6;font-size:12px;line-height:1.5}
 @media(max-width:520px){.login-card{padding:28px;border-radius:20px}}
+form label{margin-top:16px}form label:first-of-type{margin-top:0}label small,.hint,.owner small{color:#8a94a6;font-weight:500}.hint,.owner small{display:block;margin-top:6px;font-size:12px;line-height:1.45}
+.owner{margin-top:16px;font-size:13px}.owner summary{cursor:pointer;color:#667085}.owner label{margin-top:10px}
+.google{display:flex;align-items:center;justify-content:center;gap:10px;height:48px;border:1px solid #d0d9e7;border-radius:12px;color:#101828;text-decoration:none;font-weight:700}.google:hover{background:#f8fafc}.google span{color:#2677ed;font-weight:800}
+.google[hidden],.or[hidden]{display:none}.or{display:flex;align-items:center;gap:12px;margin:20px 0;color:#8a94a6;font-size:12px}.or::before,.or::after{content:"";flex:1;border-top:1px solid #edf0f5}
+.switch{margin:22px 0 0;padding-top:18px;border-top:1px solid #edf0f5;color:#667085;font-size:14px}.switch a{color:#2677ed;font-weight:700}

@@ -1,8 +1,9 @@
 import http from 'node:http';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
-import { fs, DATA_ROOT as DATA, PUBLIC_ROOT as PUBLIC, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT as UPLOADS, EXPORTS_ROOT, IS_VERCEL } from './storage.mjs';
-import { authConfigured, clearSessionCookie, hasSession, passwordMatches, sameOrigin, sessionCookie } from './auth.mjs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { fs, DATA_ROOT as DATA, PUBLIC_ROOT as PUBLIC, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT as UPLOADS, EXPORTS_ROOT, IS_VERCEL, inWorkspace, workspacePrefix, workspaceBytes } from './storage.mjs';
+import { authConfigured, normalizeEmail, clearOauthCookie, clearSessionCookie, googleConfigured, oauthCookie, readOauthState, readSession, sameOrigin, sessionCookie } from './auth.mjs';
+import { accountExists, signIn, signInWithGoogle, signUp } from './accounts.mjs';
 import { callDokie, dokieConfigured, probeDokie } from './dokie.mjs';
 import { normalizeDeck, outlineToDeck } from './public/lib/model.mjs';
 import { exampleDeck } from './public/lib/seed.mjs';
@@ -27,12 +28,16 @@ async function prepareStorage() {
   await initLibraryStore(DATA, UPLOAD_PUBLIC_ROOT);
   try { await fs.access(sampleFile); } catch (e) { if (e.code !== 'ENOENT') throw e; await fs.writeFile(sampleFile, JSON.stringify(exampleDeck(catalog), null, 2)); }
 }
-/** Hosted storage is opened on first use, so a storage problem gives a clear message and is tried again, instead of stopping the site. */
-let preparing;
-const storageReady = () => preparing ||= prepareStorage().catch(e => {
-  preparing = undefined; console.error('Storage is not ready:', e.message);
-  throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE');
-});
+/** Each hosted workspace is opened on first use, so a storage problem gives a clear message and is tried again, instead of stopping the site. */
+const preparing = new Map();
+function storageReady() {
+  const key = workspacePrefix();
+  if (!preparing.has(key)) preparing.set(key, prepareStorage().catch(e => {
+    preparing.delete(key); console.error('Storage is not ready:', e.message);
+    throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE');
+  }));
+  return preparing.get(key);
+}
 if (!IS_VERCEL) await prepareStorage();
 
 // ---------- storage helpers ----------
@@ -101,18 +106,26 @@ async function sendFile(res, type, name, data, extra = {}) {
 }
 function abortOnClose(res) { const c = new AbortController(); res.on('close', () => { if (!res.writableFinished) c.abort(); }); return c.signal; }
 const attempts = new Map();
-function throttled(req) {
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim(), now = Date.now(), recent = (attempts.get(ip) || []).filter(t => now - t < 10 * 60000);
-  if (attempts.size > 5000) attempts.clear();
-  attempts.set(ip, recent); return { blocked: recent.length >= 10, miss: () => recent.push(now), clear: () => attempts.delete(ip) };
+/** Counts attempts per visitor address. It is kept per server instance, so it slows guessing down rather than stopping it. */
+const clientIp = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+function throttled(key, max, minutes) {
+  const now = Date.now(), recent = (attempts.get(key) || []).filter(t => now - t < minutes * 60000);
+  attempts.delete(key); attempts.set(key, recent); // newest last, so the oldest entries are dropped first
+  while (attempts.size > 5000) attempts.delete(attempts.keys().next().value);
+  return { blocked: recent.length >= max, miss: () => recent.push(now), clear: () => attempts.delete(key) };
+}
+/** Wrong passwords are counted per connection and per email address. Signing in to another account does not reset either count. */
+function signinGate(req, email) {
+  const byIp = throttled(`signin:${clientIp(req)}`, 20, 10), byPair = throttled(`signin:${clientIp(req)}:${email}`, 10, 10), byEmail = throttled(`signin-email:${email}`, 30, 60);
+  return { blocked: byIp.blocked || byPair.blocked || byEmail.blocked, miss: () => { byIp.miss(); byPair.miss(); byEmail.miss(); }, clear: () => byPair.clear() };
 }
 
 // ---------- API ----------
 const GET = {
-  '/api/bootstrap': async () => ({ app: 'dokie-deck-studio', version: VERSION, hosted: IS_VERCEL, token: TOKEN, assets: await listAssets(), decks: await listDecks(), model: (await modelState()).active, dokieConfigured: dokieConfigured(), limits: { upload: IS_VERCEL ? 3 * MB : 18 * MB, image: IS_VERCEL ? 3 * MB : IMAGE_LIMIT }, capabilities: { pdf: Boolean(globalThis.deckStudioDesktop?.renderPdf) } }),
+  '/api/bootstrap': async ({ user }) => ({ app: 'dokie-deck-studio', version: VERSION, hosted: IS_VERCEL, token: TOKEN, user: user ? { email: user.email, name: user.name, owner: user.owner } : null, assets: await listAssets(), decks: await listDecks(), model: (await modelState()).active, dokieConfigured: dokieAllowed(user) && dokieConfigured(), limits: { upload: IS_VERCEL ? 3 * MB : 18 * MB, image: IS_VERCEL ? 3 * MB : IMAGE_LIMIT }, capabilities: { pdf: Boolean(globalThis.deckStudioDesktop?.renderPdf) } }),
   '/api/models': () => modelState(),
-  '/api/library': () => getLibrary(DATA, UPLOAD_PUBLIC_ROOT, EXPORTS_ROOT),
-  '/api/dokie/projects': async () => ({ projects: await readProjects(), configured: dokieConfigured() }),
+  '/api/library': () => getLibrary(DATA, UPLOAD_PUBLIC_ROOT, IS_VERCEL ? null : EXPORTS_ROOT),
+  '/api/dokie/projects': async ({ user }) => dokieAllowed(user) ? { projects: await readProjects(), configured: dokieConfigured() } : { projects: [], configured: false },
   '/api/dokie/health': () => probeDokie()
 };
 const POST = {
@@ -203,25 +216,37 @@ async function handle(req, res) {
   if (!IS_VERCEL && !LOCAL_HOSTS.includes(host)) return json(res, 403, { error: 'Local access only.' });
   const p = new URL(req.url, 'http://' + host).pathname, read = ['GET', 'HEAD'].includes(req.method);
   if (IS_VERCEL) {
-    if (p === '/api/auth/session' && req.method === 'GET') return json(res, 200, { configured: authConfigured(), authenticated: hasSession(req) });
+    const user = authConfigured() ? readSession(req) : null;
+    if (p.startsWith('/api/auth/')) return authRoute(req, res, p, user);
     if (!read && !sameOrigin(req)) return json(res, 403, { error: 'This request must come from this site.' });
-    if (p === '/api/auth/login' && req.method === 'POST') {
-      if (!authConfigured()) return json(res, 503, { error: 'Set APP_PASSWORD to a passphrase of at least 16 characters in the Vercel project settings.' });
-      const gate = throttled(req); if (gate.blocked) return json(res, 429, { error: 'Too many attempts. Wait ten minutes, then try again.' });
-      if (!passwordMatches(String((await body(req)).password || ''))) { gate.miss(); return json(res, 401, { error: 'Incorrect password.' }); }
-      gate.clear(); res.setHeader('Set-Cookie', sessionCookie()); return json(res, 200, { authenticated: true });
-    }
-    if (p === '/api/auth/logout' && req.method === 'POST') { res.setHeader('Set-Cookie', clearSessionCookie()); return json(res, 200, { authenticated: false }); }
-    if (!hasSession(req)) {
-      if (['/', '/login', '/login.html'].includes(p)) { const page = await fs.readFile(path.join(PUBLIC, 'login.html')); res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }); return res.end(page); }
+    if (!user) {
+      const page = AUTH_PAGES[p];
+      if (page) { const html = await fs.readFile(path.join(PUBLIC, page)); res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" }); return res.end(html); }
       if (p.startsWith('/api/')) return json(res, 401, { error: 'Sign in to continue.' });
       if (p.startsWith('/uploads/') || p.startsWith('/exports/')) return json(res, 401, { error: 'Sign in to view this file.' });
-      if (!['/login.js', '/auth.css'].includes(p) && !p.startsWith('/assets/')) return json(res, 404, { error: 'File not found.' });
+      if (!['/auth.js', '/auth.css'].includes(p) && !p.startsWith('/assets/')) return json(res, 404, { error: 'File not found.' });
+      return serveStatic(p, res);
     }
-    if (p.startsWith('/api/') || p.startsWith('/uploads/')) await storageReady();
+    if (['/signin', '/signup'].includes(p)) { res.writeHead(302, { Location: '/' }); return res.end(); }
+    // Every request after this point reads and writes only this user's workspace.
+    return inWorkspace(user.owner ? '' : `users/${user.id}/`, () => route(req, res, p, read, user));
   } else if (!read && (req.headers['x-frame-token'] !== TOKEN || req.headers.origin && !LOCAL_HOSTS.some(h => req.headers.origin === 'http://' + h))) return json(res, 403, { error: 'Reload the app to renew your local session.' });
+  return route(req, res, p, read, null);
+}
 
-  if (req.method === 'GET' && Object.hasOwn(GET, p)) return json(res, 200, await GET[p]());
+async function route(req, res, p, read, user) {
+  if (IS_VERCEL) {
+    if (p.startsWith('/exports/')) return json(res, 404, { error: 'File not found.' }); // a server folder, not part of any workspace
+    if (p.startsWith('/api/') || p.startsWith('/uploads/')) await storageReady();
+    if ((p.startsWith('/api/dokie/') && p !== '/api/dokie/projects' || p.startsWith('/api/tasks/')) && !dokieAllowed(user)) return json(res, 403, { error: 'Dokie account tasks are only available to the owner of this site.' });
+    if (req.method === 'POST' && SAVES.has(p) && !user.owner) {
+      const v = await body(req), limit = Number(process.env.USER_STORAGE_MB || 100) * MB;
+      if (await usedBytes(user.id) + Buffer.byteLength(JSON.stringify(v)) > limit) throw fail(413, `Your workspace is full. Each account can keep up to ${Math.round(limit / MB)} MB. Delete some decks or uploads, then try again.`);
+      if (p === '/api/generate/deck') return generateStream(v, res);
+      return json(res, 200, await POST[p](v, { signal: abortOnClose(res) }));
+    }
+  }
+  if (req.method === 'GET' && Object.hasOwn(GET, p)) return json(res, 200, await GET[p]({ user }));
   if (req.method === 'GET' && p.startsWith('/api/decks/')) return json(res, 200, normalizeStored(JSON.parse(await fs.readFile(deckFile(p.split('/').at(-1)), 'utf8'))));
   if (req.method === 'POST' && p === '/api/generate/deck') return generateStream(await body(req), res);
   if (req.method === 'POST' && p.startsWith('/api/export/')) {
@@ -235,6 +260,72 @@ async function handle(req, res) {
   if (!read) return json(res, 405, { error: 'Method not allowed.' });
   return serveStatic(p, res);
 }
+// ---------- hosted accounts ----------
+const AUTH_PAGES = { '/': 'signin.html', '/signin': 'signin.html', '/signin.html': 'signin.html', '/signup': 'signup.html', '/signup.html': 'signup.html' };
+const dokieAllowed = user => !IS_VERCEL || Boolean(user?.owner);
+/** Requests that add to a workspace. Each is checked against the account's storage limit. */
+const SAVES = new Set(['/api/assets', '/api/library/upload', '/api/decks', '/api/generate', '/api/generate/deck', '/api/generate/draft', '/api/generate/longscroll', '/api/generate/visual', '/api/models/save', '/api/library/rename', '/api/tasks/rename']);
+/** Measuring a workspace lists its files, so the total is reused for a minute. */
+const usage = new Map();
+async function usedBytes(id) {
+  const hit = usage.get(id); if (hit && Date.now() - hit.at < 60000) return hit.bytes;
+  const bytes = await workspaceBytes(); usage.set(id, { bytes, at: Date.now() }); if (usage.size > 5000) usage.delete(usage.keys().next().value); return bytes;
+}
+const signupsOpen = () => !/^(0|false|closed|no|off)$/i.test(process.env.SIGNUPS_OPEN || '');
+const NOT_READY = 'Accounts are not set up yet. The site owner needs to add AUTH_SECRET (at least 32 random characters) in the Vercel project settings.';
+const redirect = (res, location, cookies = []) => { res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) }); res.end(); };
+const googleRedirectUri = req => `${(process.env.APP_URL || `https://${req.headers.host}`).replace(/\/$/, '')}/api/auth/google/callback`;
+
+async function authRoute(req, res, p, user) {
+  if (p === '/api/auth/session' && req.method === 'GET') return json(res, 200, { configured: authConfigured(), authenticated: Boolean(user), google: authConfigured() && googleConfigured(), signups: signupsOpen(), user: user ? { email: user.email, name: user.name } : null });
+  if (p === '/api/auth/google' && req.method === 'GET') {
+    if (!authConfigured() || !googleConfigured()) return json(res, 404, { error: 'Google sign-in is not turned on for this site.' });
+    const state = randomBytes(24).toString('base64url'), verifier = randomBytes(32).toString('base64url'), challenge = createHash('sha256').update(verifier).digest('base64url');
+    const q = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: googleRedirectUri(req), response_type: 'code', scope: 'openid email profile', state, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' });
+    return redirect(res, 'https://accounts.google.com/o/oauth2/v2/auth?' + q, [oauthCookie(state, verifier)]);
+  }
+  if (p === '/api/auth/google/callback' && req.method === 'GET') {
+    if (!authConfigured() || !googleConfigured()) return json(res, 404, { error: 'Google sign-in is not turned on for this site.' });
+    const q = new URL(req.url, 'http://x').searchParams, expected = readOauthState(req);
+    try {
+      if (q.get('error')) throw fail(400, 'Google sign-in was cancelled.');
+      if (!expected.state || q.get('state') !== expected.state || !q.get('code')) throw fail(400, 'Google sign-in took too long or was started in another browser. Try again.');
+      const identity = await googleIdentity(q.get('code'), googleRedirectUri(req), expected.verifier);
+      if (!signupsOpen() && !await accountExists(identity.email)) throw fail(403, 'New accounts are closed on this site right now.');
+      const account = await signInWithGoogle(identity);
+      return redirect(res, '/', [sessionCookie(account), clearOauthCookie()]);
+    } catch (e) { return redirect(res, '/signin?error=' + encodeURIComponent(e.status ? e.message : 'Google sign-in did not work. Try again.'), [clearOauthCookie()]); }
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed.' });
+  if (!sameOrigin(req)) return json(res, 403, { error: 'This request must come from this site.' });
+  if (p === '/api/auth/logout') { res.setHeader('Set-Cookie', clearSessionCookie()); return json(res, 200, { authenticated: false }); }
+  if (!['/api/auth/signin', '/api/auth/signup'].includes(p)) return json(res, 404, { error: 'API route not found.' });
+  if (!authConfigured()) return json(res, 503, { error: NOT_READY });
+  const signingUp = p === '/api/auth/signup';
+  if (signingUp && !signupsOpen()) return json(res, 403, { error: 'New accounts are closed on this site right now.' });
+  const v = await body(req), gate = signingUp ? throttled(`signup:${clientIp(req)}`, 5, 60) : signinGate(req, normalizeEmail(v.email));
+  if (gate.blocked) return json(res, 429, { error: signingUp ? 'Too many new accounts from this connection. Try again in an hour.' : 'Too many attempts. Wait ten minutes, then try again.' });
+  if (signingUp) gate.miss(); // every sign-up attempt counts, so addresses cannot be tested quickly
+  try {
+    const account = signingUp ? await signUp(v) : await signIn(v);
+    if (!signingUp) gate.clear();
+    res.setHeader('Set-Cookie', sessionCookie(account)); return json(res, 200, { authenticated: true, user: { email: account.email, name: account.name } });
+  } catch (e) {
+    if (!signingUp && e.status === 401) gate.miss();
+    if (!e.status) { console.error('Account storage failed:', e.message); throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE'); }
+    throw e;
+  }
+}
+/** Swaps Google's one-time code for the signed-in Google account. The answer comes straight from Google over HTTPS. */
+async function googleIdentity(code, redirectUri, verifier) {
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: verifier }) });
+  if (!r.ok) throw new Error(`Google answered HTTP ${r.status}`);
+  const token = (await r.json()).id_token, claims = JSON.parse(Buffer.from(String(token).split('.')[1] || '', 'base64url').toString('utf8'));
+  if (claims.aud !== process.env.GOOGLE_CLIENT_ID || !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss) || claims.exp * 1000 < Date.now()) throw new Error('Google sign-in could not be confirmed.');
+  if (claims.email_verified !== true) throw fail(400, 'Your Google account email is not verified.');
+  return { email: claims.email, sub: claims.sub, name: claims.name };
+}
+
 /** Older decks are upgraded in memory only; the stored file changes when the user edits it. */
 const normalizeStored = d => ({ ...normalizeDeck(d), updatedAt: d.updatedAt });
 
