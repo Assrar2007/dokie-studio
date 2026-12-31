@@ -1,7 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { fs, DATA_ROOT as DATA, PUBLIC_ROOT as PUBLIC, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT as UPLOADS, EXPORTS_ROOT, IS_VERCEL, inWorkspace, workspacePrefix, workspaceBytes } from './storage.mjs';
+import { fs, DATA_ROOT as DATA, PUBLIC_ROOT as PUBLIC, UPLOAD_PUBLIC_ROOT, UPLOADS_ROOT as UPLOADS, EXPORTS_ROOT, IS_VERCEL, inWorkspace, workspacePrefix, workspaceBytes, blobConnected } from './storage.mjs';
 import { authConfigured, normalizeEmail, clearOauthCookie, clearSessionCookie, googleConfigured, oauthCookie, readOauthState, readSession, sameOrigin, sessionCookie } from './auth.mjs';
 import { accountExists, signIn, signInWithGoogle, signUp } from './accounts.mjs';
 import { callDokie, dokieConfigured, probeDokie } from './dokie.mjs';
@@ -34,7 +34,7 @@ function storageReady() {
   const key = workspacePrefix();
   if (!preparing.has(key)) preparing.set(key, prepareStorage().catch(e => {
     preparing.delete(key); console.error('Storage is not ready:', e.message);
-    throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE');
+    throw fail(503, blobConnected() ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE');
   }));
   return preparing.get(key);
 }
@@ -312,7 +312,7 @@ async function authRoute(req, res, p, user) {
     res.setHeader('Set-Cookie', sessionCookie(account)); return json(res, 200, { authenticated: true, user: { email: account.email, name: account.name } });
   } catch (e) {
     if (!signingUp && e.status === 401) gate.miss();
-    if (!e.status) { console.error('Account storage failed:', e.message); throw fail(503, process.env.BLOB_READ_WRITE_TOKEN ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE'); }
+    if (!e.status) { console.error('Account storage failed:', e.message); throw fail(503, blobConnected() ? 'Private storage did not respond. Try again in a moment.' : 'Private storage is not connected. In Vercel, connect a private Blob store to this project, then redeploy.', 'STORAGE'); }
     throw e;
   }
 }

@@ -46,8 +46,10 @@ function storageKey(file) {
   return null;
 }
 
+/** A Blob store can be connected with a read-write token, or (newer projects) with BLOB_STORE_ID and Vercel's OIDC sign-in. */
+export const blobConnected = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
 function assertBlobReady() {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error('Vercel storage is not connected. Create a private Blob store for this project.');
+  if (!blobConnected()) throw new Error('Vercel storage is not connected. Create a private Blob store for this project.');
 }
 
 async function blobBytes(key) {
