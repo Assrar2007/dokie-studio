@@ -1,11 +1,27 @@
-import {scene,fitText} from './model.mjs';
-export function renderSlide(slide,theme){
- const canvas=document.createElement('div');canvas.className='slide-canvas';
- scene(slide,theme).forEach((raw,i)=>{const n=raw.kind==='text'?fitText(raw):raw;const el=document.createElement(n.kind==='image'?'img':'div');el.className='slide-node';Object.assign(el.style,{left:n.x+'px',top:n.y+'px',width:(n.w||0)+'px',height:(n.h||0)+'px'});
- if(n.kind==='image'){el.src=n.src;el.alt='';el.classList.add('slide-bg');}
- else if(n.kind==='rect'){el.style.background=n.fill;el.style.opacity=n.opacity;}
- else if(n.kind==='text'){el.classList.add('slide-text');el.textContent=n.text;Object.assign(el.style,{fontSize:n.size+'px',fontWeight:n.bold?'700':'400',color:n.color});el.style.setProperty('--delay',Math.min(i*.025,.6)+'s');}
- else {if(n.x===n.x2)Object.assign(el.style,{width:'0',height:(n.y2-n.y)+'px',borderLeft:'2px solid '+n.color});else Object.assign(el.style,{width:(n.x2-n.x)+'px',height:'0',borderTop:'2px solid '+n.color});if(n.arrow){const a=document.createElement('span');a.textContent='›';Object.assign(a.style,{position:'absolute',right:'-4px',top:'-18px',fontSize:'30px',color:n.color});el.append(a);}}
- canvas.append(el);});return canvas;
+import { scene, SIZES } from './model.mjs';
+import { sceneHtml, SLIDE_CSS } from './draw.mjs';
+if (!document.getElementById('slide-css')) { const s = document.createElement('style'); s.id = 'slide-css'; s.textContent = SLIDE_CSS; document.head.append(s); }
+export function renderSlide(slide, deck) {
+  const el = document.createElement('div'), size = SIZES[deck.size] || SIZES['16:9'];
+  el.className = 'slide-canvas'; el.style.width = size.w + 'px'; el.style.height = size.h + 'px';
+  el.innerHTML = sceneHtml(scene(slide, deck));
+  el.querySelectorAll('img').forEach(img => img.addEventListener('error', () => {
+    const box = document.createElement('div'), full = parseFloat(img.style.width) >= size.w && parseFloat(img.style.height) >= size.h, text = 'Image missing. Choose another in Design.';
+    box.className = 'slide-node missing-image'; box.style.cssText = img.style.cssText + 'background:#C9CED6;color:#1f2937;display:grid;place-items:center;font:600 20px Arial;text-align:center';
+    if (!full) box.textContent = text;
+    img.replaceWith(box);
+    // Behind a whole slide the notice would sit under the text, so it goes in the bottom margin instead.
+    if (full) { const chip = document.createElement('div'); chip.className = 'slide-node missing-image'; chip.style.cssText = `left:72px;top:${size.h - 44}px;width:${size.w - 144}px;height:30px;color:#fff;font:600 18px/30px Arial;text-align:center`; chip.textContent = text; el.append(chip); }
+    document.dispatchEvent(new CustomEvent('slide-image-missing', { detail: img.getAttribute('src') }));
+  }, { once: true }));
+  return el;
 }
-export function mountSlide(container,slide,theme,present=false){container.replaceChildren(renderSlide(slide,theme));const scale=()=>{const c=container.firstElementChild;if(!c)return;const s=present?Math.min(innerWidth/1280,(innerHeight-95)/720):container.clientWidth/1280;c.style.transform=present?`translate(-50%,-50%) scale(${s})`:`scale(${s})`;};scale();return scale;}
+/** Draws a slide scaled to its container's width, or fitted to a given box. */
+export function mountSlide(container, slide, deck, box) {
+  const el = renderSlide(slide, deck), size = SIZES[deck.size] || SIZES['16:9'];
+  container.replaceChildren(el);
+  const s = box ? Math.min(box.w / size.w, box.h / size.h) : container.clientWidth / size.w;
+  el.style.transform = `scale(${s})`; container.style.aspectRatio = `${size.w} / ${size.h}`;
+  if (box) { el.style.position = 'absolute'; el.style.left = (box.w - size.w * s) / 2 + 'px'; el.style.top = (box.h - size.h * s) / 2 + 'px'; }
+  return s;
+}
