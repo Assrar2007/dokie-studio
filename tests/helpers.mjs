@@ -11,7 +11,7 @@ export const freePort = () => new Promise(r => { const s = net.createServer().li
 export const tempDir = async t => { const d = await mkdtemp(path.join(os.tmpdir(), 'deck-studio-test-')); t.after(() => rm(d, { recursive: true, force: true, maxRetries: 5 })); return d; };
 /** Starts a server in its own process with its own data folder. Nothing touches the user's work. */
 export async function start(dir, { hosted = false, env = {} } = {}) {
-  const port = await freePort(), clean = { ...process.env }; for (const k of ['VERCEL', 'APP_PASSWORD', 'AUTH_SECRET', 'OWNER_EMAIL', 'OWNER_CODE', 'SIGNUPS_OPEN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_URL', 'USER_STORAGE_MB', 'BLOB_READ_WRITE_TOKEN', 'DOKIE_MCP_TOKEN']) delete clean[k];
+  const port = await freePort(), clean = { ...process.env }; for (const k of ['VERCEL', 'APP_PASSWORD', 'AUTH_SECRET', 'OWNER_EMAIL', 'OWNER_CODE', 'SIGNUPS_OPEN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_URL', 'USER_STORAGE_MB', 'BLOB_READ_WRITE_TOKEN', 'BLOB_STORE_ID', 'VERCEL_OIDC_TOKEN', 'DOKIE_MCP_TOKEN']) delete clean[k];
   const args = hosted ? ['--import', './tests/fake-blob.mjs', 'tests/hosted-harness.mjs'] : ['server.mjs'];
   const child = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...clean, PORT: String(port), ...(hosted ? { VERCEL: '1', FRAME_DATA_DIR: path.join(dir, 'virtual'), FAKE_BLOB_DIR: path.join(dir, 'blob') } : { FRAME_DATA_DIR: path.join(dir, 'data'), FRAME_UPLOADS_ROOT: path.join(dir, 'up'), FRAME_EXPORTS_DIR: path.join(dir, 'exports') }), ...env } });
   let log = ''; child.stderr.on('data', d => { log += d; });
