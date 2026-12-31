@@ -6,7 +6,7 @@ fs.mkdirSync(root, { recursive: true }); const f = k => path.join(root, encodeUR
 const priv = o => { if (o?.access !== 'private') throw new Error('Blob access must be private'); };
 const info = n => { const s = fs.statSync(path.join(root, n)); return { pathname: decodeURIComponent(n), size: s.size, uploadedAt: s.mtime }; };
 module.exports = {
-  async put(k, data, o) { priv(o); fs.writeFileSync(f(k), data); return { pathname: k }; },
+  async put(k, data, o) { priv(o); if (o.allowOverwrite === false && fs.existsSync(f(k))) throw new Error('This blob already exists'); fs.writeFileSync(f(k), data); return { pathname: k }; },
   async get(k, o) { priv(o); if (fs.existsSync(root + '-down')) throw new Error('Service unavailable'); if (!fs.existsSync(f(k))) return null; return { statusCode: 200, stream: new Response(fs.readFileSync(f(k))).body }; },
   async list({ prefix = '', limit = 1000 }) { return { blobs: fs.readdirSync(root).map(info).filter(b => b.pathname.startsWith(prefix)).slice(0, limit) }; },
   async del(k) { fs.rmSync(f(k)); }

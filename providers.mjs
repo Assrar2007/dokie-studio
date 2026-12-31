@@ -1,27 +1,33 @@
 // Writing-model profiles and requests. Profiles are saved without keys being readable by the browser.
 import path from 'node:path';
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { fs, DATA_ROOT, IS_VERCEL } from './storage.mjs';
+import { fs, DATA_ROOT, IS_VERCEL, workspacePrefix } from './storage.mjs';
 import { publicRequest } from './net-guard.mjs';
+import { providerKeyFor } from './auth.mjs';
 
 const FILE = path.join(DATA_ROOT, 'provider-profiles.json'), OLLAMA = 'http://127.0.0.1:11434', memoryKeys = new Map();
 const desktop = () => globalThis.deckStudioDesktop;
-let derived;
-const hostedKey = () => derived ||= scryptSync(process.env.APP_PASSWORD || '', 'deck-studio-provider-keys', 32);
+// Hosted keys are sealed with a key that belongs to the signed-in user's workspace.
+const hostedKey = () => providerKeyFor(workspacePrefix() || 'owner');
+// Before accounts, the owner's keys were sealed with a key made from APP_PASSWORD. They stay readable while it is set.
+let legacy;
+const legacyKey = () => workspacePrefix() === '' && (process.env.APP_PASSWORD || '').length >= 16 ? legacy ||= scryptSync(process.env.APP_PASSWORD, 'deck-studio-provider-keys', 32) : null;
+const cacheId = id => `${workspacePrefix() || ''}:${id}`;
+const openGcm = (b, key) => { const d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); };
 
 /** Where a key is kept: encrypted in the private store (hosted), by Windows (desktop), or memory only. */
 export const keyStorage = () => IS_VERCEL ? 'encrypted' : desktop()?.encrypt ? 'windows' : 'session';
 function seal(id, key) {
-  memoryKeys.set(id, key);
+  memoryKeys.set(cacheId(id), key);
   if (IS_VERCEL) { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', hostedKey(), iv), data = Buffer.concat([c.update(key, 'utf8'), c.final()]); return 'gcm:' + Buffer.concat([iv, c.getAuthTag(), data]).toString('base64'); }
   if (desktop()?.encrypt) return 'win:' + desktop().encrypt(key);
   return '';
 }
 function open(profile) {
-  if (memoryKeys.has(profile.id)) return memoryKeys.get(profile.id);
+  if (memoryKeys.has(cacheId(profile.id))) return memoryKeys.get(cacheId(profile.id));
   const v = profile.secret || '';
   try {
-    if (v.startsWith('gcm:')) { const b = Buffer.from(v.slice(4), 'base64'), d = createDecipheriv('aes-256-gcm', hostedKey(), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); }
+    if (v.startsWith('gcm:')) { const b = Buffer.from(v.slice(4), 'base64'); try { return openGcm(b, hostedKey()); } catch (e) { if (!legacyKey()) throw e; return openGcm(b, legacyKey()); } }
     if (v.startsWith('win:') && desktop()?.decrypt) return desktop().decrypt(v.slice(4));
   } catch { throw new Error(`The saved key for “${profile.name}” can no longer be read. Edit the profile and enter it again.`); }
   return '';
@@ -29,7 +35,7 @@ function open(profile) {
 async function load() { try { const v = JSON.parse(await fs.readFile(FILE, 'utf8')); return { active: v.active || '', profiles: Array.isArray(v.profiles) ? v.profiles : [] }; } catch (e) { if (e.code === 'ENOENT') return { active: '', profiles: [] }; throw e; } }
 async function store(state) { const tmp = `${FILE}.${randomUUID()}.tmp`; await fs.writeFile(tmp, JSON.stringify(state, null, 2)); await fs.rename(tmp, FILE); }
 const isLoopback = u => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(u).hostname);
-const publicProfile = p => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model, local: isLoopback(p.baseUrl), hasKey: Boolean(p.secret || memoryKeys.get(p.id)) });
+const publicProfile = p => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model, local: isLoopback(p.baseUrl), hasKey: Boolean(p.secret || memoryKeys.get(cacheId(p.id))) });
 
 export async function ollamaModels() {
   if (IS_VERCEL) return { available: false, models: [], message: 'This hosted app runs on Vercel, so it cannot reach Ollama on your computer. Use the Windows app for local models.' };
@@ -62,14 +68,14 @@ export async function saveProfile(v) {
   const state = await load(), old = state.profiles.find(p => p.id === v.id), id = old?.id || randomUUID(), baseUrl = u.href.replace(/\/$/, '');
   const p = { id, name: String(v.name || model).trim().slice(0, 80), baseUrl, model, secret: old?.secret || '' };
   // A saved key is never sent to a different server than the one it was entered for.
-  if (old && new URL(old.baseUrl).origin !== u.origin) { p.secret = ''; memoryKeys.delete(id); }
-  if (v.removeKey) { p.secret = ''; memoryKeys.delete(id); }
+  if (old && new URL(old.baseUrl).origin !== u.origin) { p.secret = ''; memoryKeys.delete(cacheId(id)); }
+  if (v.removeKey) { p.secret = ''; memoryKeys.delete(cacheId(id)); }
   if (String(v.apiKey || '').trim()) p.secret = seal(id, String(v.apiKey).trim());
   state.profiles = old ? state.profiles.map(x => x.id === id ? p : x) : [...state.profiles, p];
   if (v.select) state.active = id;
   await store(state); return { id, ...(await modelState()) };
 }
-export async function removeProfile(id) { const state = await load(); state.profiles = state.profiles.filter(p => p.id !== id); if (state.active === id) state.active = ''; memoryKeys.delete(id); await store(state); return modelState(); }
+export async function removeProfile(id) { const state = await load(); state.profiles = state.profiles.filter(p => p.id !== id); if (state.active === id) state.active = ''; memoryKeys.delete(cacheId(id)); await store(state); return modelState(); }
 
 export function parseJson(content) {
   const text = String(content || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '').trim();

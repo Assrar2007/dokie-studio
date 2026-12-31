@@ -140,7 +140,7 @@ async function migrate() {
 // ---------- data ----------
 async function refresh() {
   const [b, l, d] = await Promise.all([bootstrap(), api('/api/library'), api('/api/dokie/projects')]); session = b; model = b.model; library = l; tasks = d.projects; const decks = l.outputs.filter(o => o.editorUrl);
-  $('libraryCount').textContent = l.outputs.length + l.uploads.length; $('signOutBtn').hidden = !b.hosted; $('storageNote').textContent = b.hosted ? 'Saved in your private online storage.' : 'Saved on this computer.';
+  $('libraryCount').textContent = l.outputs.length + l.uploads.length; $('signOutBtn').hidden = !b.hosted; $('storageNote').textContent = b.hosted ? `Signed in as ${b.user?.email || 'you'}. Only you can see this workspace.` : 'Saved on this computer.';
   $('recentHead').hidden = !decks.length; $('recentList').replaceChildren(...decks.slice(0, 8).map(x => h('a', { href: x.editorUrl, title: x.title }, x.title))); $('taskHead').hidden = !tasks.length; $('taskList').replaceChildren(...tasks.slice(0, 10).map(t => h('button', { type: 'button', onclick: () => { task = t; show('task'); } }, t.topic || 'Dokie task')));
   $('recentDecks').hidden = !decks.length; $('recentGrid').replaceChildren(...decks.slice(0, 4).map(card)); drawModel(); if (view === 'library') drawLibrary();
 }
